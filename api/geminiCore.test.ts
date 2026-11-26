@@ -93,6 +93,9 @@ describe('Gemini request construction', () => {
       'assistive model prediction, not a confirmed diagnosis',
     )
     expect(requestBody.contents[0].parts[0].text).toContain(
+      'do not repeat or relist those percentages',
+    )
+    expect(requestBody.contents[0].parts[0].text).toContain(
       'Top prediction: plant=Tomato; condition=Late blight; confidence for this complete class=82%',
     )
   })

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Plus, Send, Trash2 } from 'lucide-react'
+import { CircleAlert, Leaf, Plus, Send, Sparkles, Trash2 } from 'lucide-react'
 import { FormattedAnswer } from '../components/FormattedAnswer'
 import { diagnosisService } from '../features/doctor/diagnosisService'
 import { askBotanicalChat, explainDiagnosis } from '../features/doctor/geminiService'
@@ -200,6 +200,10 @@ export function DoctorPage() {
             </article>
             {turn.assistantText && (
               <article className="assistant-chat-bubble">
+                <div className="assistant-message-label">
+                  <span><Sparkles size={15} aria-hidden="true" /></span>
+                  <strong>{t('nabtaAssistant')}</strong>
+                </div>
                 <FormattedAnswer
                   text={turn.assistantText}
                   streaming={streamingTurnId === turn.id}
@@ -216,7 +220,6 @@ export function DoctorPage() {
               <DiagnosisReportCard
                 result={turn.result}
                 isStreaming={streamingTurnId === turn.id}
-                onAsk={(prompt) => void send(prompt)}
               />
             )}
           </div>
@@ -253,37 +256,62 @@ export function DoctorPage() {
 function DiagnosisReportCard({
   result,
   isStreaming,
-  onAsk,
 }: {
   result: DiagnosisResult
   isStreaming: boolean
-  onAsk: (prompt: string) => void
 }) {
   const { t } = useTranslation()
   const statusClass = result.status === 'healthy' ? 'healthy' : 'diseased'
   return (
     <article className="assistant-report">
       <div className="report-top">
-        <span className={`status-pill ${statusClass}`}>{result.status === 'healthy' ? t('healthy') : t('diseased')}</span>
-        {result.isMock && <small>{t('mockLabel')}</small>}
+        <div className="report-status">
+          <span className={`status-pill ${statusClass}`}>{result.status === 'healthy' ? t('healthy') : t('diseased')}</span>
+          {result.isMock && <small>{t('mockLabel')}</small>}
+        </div>
+        <span className="report-kind"><Sparkles size={15} aria-hidden="true" />{t('imageAnalysis')}</span>
       </div>
-      <p className="plant-label">{t('plantExpected')} <strong>{result.plant}</strong></p>
-      <h2>{result.condition}</h2>
-      <div className="confidence-label"><span>الثقة / Confidence</span><strong>{result.confidence}%</strong></div>
-      <div className="confidence-track" aria-label={`Confidence ${result.confidence}%`}><span style={{ width: `${result.confidence}%` }} /></div>
-      {result.confidence < 70 && <div className="low-confidence">{t('lowConfidence')}</div>}
-      <div className="alternatives">
-        <h3>{t('alternatives')}</h3>
-        {result.alternatives.map((item, index) => (
-          <div className="alternative-row" key={`${item.name}-${index}`}>
-            <span>{item.name}</span><strong>{item.confidence}%</strong>
-            <div className="alternative-track"><span style={{ width: `${item.confidence}%` }} /></div>
+
+      <div className="diagnosis-heading">
+        <p className="plant-label">{t('plantExpected')} <strong>{result.plant}</strong></p>
+        <h2>{result.condition}</h2>
+      </div>
+
+      <section className={`score-panel ${statusClass}`}>
+        <div className="confidence-label">
+          <div>
+            <span>{t('modelScore')}</span>
+            <small>{t('scoreDisclaimer')}</small>
           </div>
-        ))}
-      </div>
+          <strong>{result.confidence}%</strong>
+        </div>
+        <div
+          className={`confidence-track ${statusClass}`}
+          role="meter"
+          aria-label={t('modelScore')}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={result.confidence}
+          aria-valuetext={`${result.confidence}%`}
+        >
+          <span style={{ width: `${result.confidence}%` }} />
+        </div>
+      </section>
+
+      {result.confidence < 70 && (
+        <div className="low-confidence">
+          <CircleAlert size={17} aria-hidden="true" />
+          <span>{t('lowConfidence')}</span>
+        </div>
+      )}
+
       {(result.explanation || isStreaming) && (
         <section className="gemini-explanation" aria-busy={isStreaming}>
-          <h3>{t('geminiExplanation')}</h3>
+          <div className="interpretation-heading">
+            <span className="interpretation-icon"><Sparkles size={17} aria-hidden="true" /></span>
+            <h3>{t('interpretationTitle')}</h3>
+            <span className="source-badge">Gemini</span>
+          </div>
           {result.explanation ? (
             <FormattedAnswer text={result.explanation} streaming={isStreaming} />
           ) : (
@@ -294,21 +322,27 @@ function DiagnosisReportCard({
           )}
         </section>
       )}
-      <div className="report-grid">
-        {[
-          [t('symptoms'), result.symptoms],
-          [t('causes'), result.causes],
-          [t('prevention'), result.prevention],
-          [t('treatment'), result.treatment],
-        ].map(([title, text]) => (
-          <section className="report-tile" key={title}><h3>{title}</h3><p>{text || t('review')}</p></section>
-        ))}
-      </div>
-      <div className="report-footer-note">{t('disclaimer')}</div>
-      <div className="followups">
-        {(t('prompts', { returnObjects: true }) as string[]).map((item) => (
-          <button className="prompt-chip" type="button" key={item} onClick={() => onAsk(item)}>{item}</button>
-        ))}
+
+      {result.alternatives.length > 0 && (
+        <section className="alternatives">
+          <div className="alternatives-heading">
+            <h3>{t('alternatives')}</h3>
+            <span>{t('alternativesHint')}</span>
+          </div>
+          {result.alternatives.map((item, index) => (
+            <div className="alternative-row" key={`${item.name}-${index}`}>
+              <div className="alternative-label"><span>{item.name}</span><strong>{item.confidence}%</strong></div>
+              <div className="alternative-track" aria-hidden="true">
+                <span style={{ width: `${item.confidence}%` }} />
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      <div className="report-footer-note">
+        <Leaf size={16} aria-hidden="true" />
+        <span>{t('disclaimer')}</span>
       </div>
     </article>
   )
