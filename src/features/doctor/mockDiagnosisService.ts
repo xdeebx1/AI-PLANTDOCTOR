@@ -102,7 +102,20 @@ export function buildMockDiagnosis(file: File): DiagnosisResult {
   }
 }
 
-export async function getMockDiagnosis(file: File): Promise<DiagnosisResult> {
-  await new Promise((resolve) => setTimeout(resolve, 1300))
+export async function getMockDiagnosis(file: File, signal?: AbortSignal): Promise<DiagnosisResult> {
+  await new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', abort)
+      resolve()
+    }, 1300)
+    const abort = () => {
+      window.clearTimeout(timer)
+      signal?.removeEventListener('abort', abort)
+      reject(new DOMException('Request stopped', 'AbortError'))
+    }
+
+    if (signal?.aborted) abort()
+    else signal?.addEventListener('abort', abort, { once: true })
+  })
   return buildMockDiagnosis(file)
 }

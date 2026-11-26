@@ -15,15 +15,11 @@ export function AboutPage() {
         </section>
         <section>
           <h2>{t('howTitle')}</h2>
-          <p>تُرفع الصورة، تُعرض المعاينة، ثم يُنشأ تقرير تجريبي قابل للاستكشاف. عند توصيل واجهة خلفية ستنتقل العملية إلى طلب فعلي عبر multipart.</p>
+          <p>{t('aboutHowBody')}</p>
         </section>
         <section>
           <h2>{t('recognizeTitle')}</h2>
           <p>{t('recognizeBody')}</p>
-        </section>
-        <section>
-          <h2>{t('limitationsTitle')}</h2>
-          <p>{t('limitationsBody')}</p>
         </section>
       </div>
     </div>

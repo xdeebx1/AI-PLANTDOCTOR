@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { removeStandardDiagnosisNotice } from '../features/doctor/responseText'
 
 type AnswerBlock =
   | { type: 'paragraph' | 'heading'; text: string }
@@ -91,7 +92,7 @@ export function FormattedAnswer({
   text: string
   streaming?: boolean
 }) {
-  const visibleText = getVisibleText(text, streaming)
+  const visibleText = removeStandardDiagnosisNotice(getVisibleText(text, streaming), streaming)
 
   return (
     <div className="formatted-answer" aria-live="polite" aria-busy={streaming}>

@@ -3,18 +3,18 @@ import { getMockDiagnosis } from './mockDiagnosisService'
 import type { DiagnosisResult } from './types'
 
 export interface DiagnosisService {
-  diagnose(file: File): Promise<DiagnosisResult>
+  diagnose(file: File, signal?: AbortSignal): Promise<DiagnosisResult>
 }
 
 export const diagnosisService: DiagnosisService = {
-  async diagnose(file) {
+  async diagnose(file, signal) {
     if (import.meta.env.VITE_INFERENCE_MODE === 'api') {
-      return getApiDiagnosis(file)
+      return getApiDiagnosis(file, signal)
     }
     if (import.meta.env.VITE_USE_MOCK === 'true') {
-      return getMockDiagnosis(file)
+      return getMockDiagnosis(file, signal)
     }
     const { getBrowserDiagnosis } = await import('./browserDiagnosisService')
-    return getBrowserDiagnosis(file)
+    return getBrowserDiagnosis(file, signal)
   },
 }

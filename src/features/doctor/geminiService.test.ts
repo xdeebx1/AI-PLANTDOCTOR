@@ -63,4 +63,22 @@ describe('Gemini streaming service', () => {
     expect(chunks.join('')).toBe(answer)
     expect(answer).toContain('assistive prediction')
   })
+
+  it('passes cancellation through the chat request and preserves abort errors', async () => {
+    const controller = new AbortController()
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
+      expect(init?.signal).toBe(controller.signal)
+      controller.abort()
+      throw new DOMException('Aborted', 'AbortError')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(
+      askBotanicalChat(
+        { message: 'Tell me about basil.', language: 'en', history: [] },
+        () => undefined,
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+  })
 })

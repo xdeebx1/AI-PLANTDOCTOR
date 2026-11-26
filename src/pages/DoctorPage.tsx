@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CircleAlert, Leaf, Plus, Send, Sparkles, Trash2 } from 'lucide-react'
+import { Check, Copy, Plus, Send, Sparkles, Square, Trash2 } from 'lucide-react'
 import { FormattedAnswer } from '../components/FormattedAnswer'
 import { diagnosisService } from '../features/doctor/diagnosisService'
 import { askBotanicalChat, explainDiagnosis } from '../features/doctor/geminiService'
+import { removeStandardDiagnosisNotice } from '../features/doctor/responseText'
 import type { BotanicalChatMessage } from '../features/doctor/geminiService'
 import type { DiagnosisResult } from '../features/doctor/types'
 
@@ -13,31 +14,86 @@ interface ChatTurn {
   image?: string
   result?: DiagnosisResult
   assistantText?: string
+  cancelled?: boolean
 }
 
 const STORAGE_KEY = 'nabta-chat-history-v3'
 
+function restoreChatHistory(): ChatTurn[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]') as ChatTurn[]
+    if (!Array.isArray(saved)) return []
+    return saved.map((turn) => ({
+      ...turn,
+      assistantText: turn.assistantText
+        ? removeStandardDiagnosisNotice(turn.assistantText)
+        : turn.assistantText,
+      result: turn.result
+        ? {
+            ...turn.result,
+            explanation: turn.result.explanation
+              ? removeStandardDiagnosisNotice(turn.result.explanation)
+              : turn.result.explanation,
+          }
+        : undefined,
+    }))
+  } catch {
+    return []
+  }
+}
+
 export function DoctorPage() {
   const { t } = useTranslation()
   const inputRef = useRef<HTMLInputElement>(null)
+  const requestControllerRef = useRef<AbortController | null>(null)
+  const activeTurnIdRef = useRef<number | null>(null)
   const [draft, setDraft] = useState('')
   const [preview, setPreview] = useState(() => sessionStorage.getItem('nabta-home-image') || '')
   const [previewName, setPreviewName] = useState(() => sessionStorage.getItem('nabta-home-name') || '')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [loading, setLoading] = useState(false)
   const [streamingTurnId, setStreamingTurnId] = useState<number | null>(null)
+  const [copiedTurnId, setCopiedTurnId] = useState<number | null>(null)
   const [error, setError] = useState('')
-  const [turns, setTurns] = useState<ChatTurn[]>(() => {
-    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]') as ChatTurn[] }
-    catch { return [] }
-  })
+  const [turns, setTurns] = useState<ChatTurn[]>(restoreChatHistory)
 
   useEffect(() => localStorage.setItem(STORAGE_KEY, JSON.stringify(turns)), [turns])
+
+  useEffect(() => () => requestControllerRef.current?.abort(), [])
 
   useEffect(() => {
     sessionStorage.removeItem('nabta-home-image')
     sessionStorage.removeItem('nabta-home-name')
   }, [])
+
+  const copyResponse = async (turnId: number, text: string) => {
+    try {
+      await navigator.clipboard.writeText(removeStandardDiagnosisNotice(text))
+      setCopiedTurnId(turnId)
+      window.setTimeout(() => {
+        setCopiedTurnId((current) => current === turnId ? null : current)
+      }, 1800)
+    } catch {
+      setError(t('copyFailed'))
+    }
+  }
+
+  const stopResponse = () => {
+    const controller = requestControllerRef.current
+    const turnId = activeTurnIdRef.current
+    if (!controller) return
+
+    controller.abort()
+    requestControllerRef.current = null
+    activeTurnIdRef.current = null
+    setLoading(false)
+    setStreamingTurnId(null)
+    if (turnId !== null) {
+      setTurns((current) => current.map((item) =>
+        item.id === turnId ? { ...item, cancelled: true } : item,
+      ))
+    }
+  }
 
   const selectFile = (file?: File) => {
     if (!file) return
@@ -58,12 +114,16 @@ export function DoctorPage() {
   }
 
   const send = async (prompt?: string) => {
+    if (requestControllerRef.current) return
     const text = (prompt || draft).trim()
     if (!text && !preview) {
       setError(t('noChatInput'))
       return
     }
     const turn: ChatTurn = { id: Date.now(), text: text || t('doctorAttachedText'), image: preview || undefined }
+    const controller = new AbortController()
+    requestControllerRef.current = controller
+    activeTurnIdRef.current = turn.id
     setTurns((current) => [...current, turn])
     setDraft('')
     setError('')
@@ -97,23 +157,36 @@ export function DoctorPage() {
               }
             : undefined,
         }, (chunk) => {
+          if (controller.signal.aborted) return
           setTurns((current) => current.map((item) =>
             item.id === turn.id
               ? { ...item, assistantText: (item.assistantText ?? '') + chunk }
               : item,
           ))
-        })
-        if (!answer) throw new Error(t('geminiUnavailable'))
+        }, controller.signal)
+        if (!answer && !controller.signal.aborted) throw new Error(t('assistantUnavailable'))
+        if (answer) {
+          setTurns((current) => current.map((item) =>
+            item.id === turn.id && item.assistantText
+              ? { ...item, assistantText: removeStandardDiagnosisNotice(item.assistantText) }
+              : item,
+          ))
+        }
       } catch (caught) {
-        setTurns((current) => current.map((item) =>
-          item.id === turn.id && !item.assistantText
-            ? { ...item, assistantText: undefined }
-            : item,
-        ))
-        setError(caught instanceof Error ? caught.message : t('geminiUnavailable'))
+        if (controller.signal.aborted) {
+          setTurns((current) => current.map((item) =>
+            item.id === turn.id ? { ...item, cancelled: true } : item,
+          ))
+        } else {
+          setError(caught instanceof Error ? caught.message : t('assistantUnavailable'))
+        }
       } finally {
-        setLoading(false)
-        setStreamingTurnId(null)
+        if (requestControllerRef.current === controller) {
+          requestControllerRef.current = null
+          activeTurnIdRef.current = null
+          setLoading(false)
+          setStreamingTurnId(null)
+        }
       }
       return
     }
@@ -124,11 +197,12 @@ export function DoctorPage() {
     try {
       let file = selectedFile
       if (!file && preview) {
-        const blob = await (await fetch(preview)).blob()
+        const blob = await (await fetch(preview, { signal: controller.signal })).blob()
         file = new File([blob], previewName || 'leaf.jpg', { type: blob.type || 'image/jpeg' })
       }
       if (!file) file = new File([''], previewName || 'leaf.jpg', { type: 'image/jpeg' })
-      const result = await diagnosisService.diagnose(file)
+      const result = await diagnosisService.diagnose(file, controller.signal)
+      if (controller.signal.aborted) return
       setTurns((current) => current.map((item) =>
         item.id === turn.id ? { ...item, result } : item,
       ))
@@ -141,6 +215,7 @@ export function DoctorPage() {
         alternatives: result.alternatives,
         language,
       }, (chunk) => {
+        if (controller.signal.aborted) return
         setTurns((current) => current.map((item) =>
           item.id === turn.id && item.result
             ? {
@@ -152,13 +227,36 @@ export function DoctorPage() {
               }
             : item,
         ))
-      })
-      if (!explanation) setError(t('geminiUnavailable'))
+      }, controller.signal)
+      if (!explanation && !controller.signal.aborted) setError(t('assistantUnavailable'))
+      if (explanation) {
+        setTurns((current) => current.map((item) =>
+          item.id === turn.id && item.result?.explanation
+            ? {
+                ...item,
+                result: {
+                  ...item.result,
+                  explanation: removeStandardDiagnosisNotice(item.result.explanation),
+                },
+              }
+            : item,
+        ))
+      }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'تعذر إكمال التحليل.')
+      if (controller.signal.aborted) {
+        setTurns((current) => current.map((item) =>
+          item.id === turn.id ? { ...item, cancelled: true } : item,
+        ))
+      } else {
+        setError(caught instanceof Error ? caught.message : t('assistantUnavailable'))
+      }
     } finally {
-      setLoading(false)
-      setStreamingTurnId(null)
+      if (requestControllerRef.current === controller) {
+        requestControllerRef.current = null
+        activeTurnIdRef.current = null
+        setLoading(false)
+        setStreamingTurnId(null)
+      }
     }
   }
 
@@ -171,6 +269,11 @@ export function DoctorPage() {
               className="clear-chat-button"
               type="button"
               onClick={() => {
+                requestControllerRef.current?.abort()
+                requestControllerRef.current = null
+                activeTurnIdRef.current = null
+                setLoading(false)
+                setStreamingTurnId(null)
                 setTurns([])
                 setError('')
                 localStorage.removeItem(STORAGE_KEY)
@@ -203,6 +306,16 @@ export function DoctorPage() {
                 <div className="assistant-message-label">
                   <span><Sparkles size={15} aria-hidden="true" /></span>
                   <strong>{t('nabtaAssistant')}</strong>
+                  <button
+                    className="copy-response"
+                    type="button"
+                    disabled={streamingTurnId === turn.id}
+                    onClick={() => void copyResponse(turn.id, turn.assistantText ?? '')}
+                    aria-label={t('copyResponse')}
+                  >
+                    {copiedTurnId === turn.id ? <Check size={15} /> : <Copy size={15} />}
+                    <span>{copiedTurnId === turn.id ? t('copiedResponse') : t('copyResponse')}</span>
+                  </button>
                 </div>
                 <FormattedAnswer
                   text={turn.assistantText}
@@ -220,8 +333,11 @@ export function DoctorPage() {
               <DiagnosisReportCard
                 result={turn.result}
                 isStreaming={streamingTurnId === turn.id}
+                copied={copiedTurnId === turn.id}
+                onCopy={(text) => void copyResponse(turn.id, text)}
               />
             )}
+            {turn.cancelled && <p className="cancelled-note" role="status">{t('responseStopped')}</p>}
           </div>
         ))}
         {loading && streamingTurnId === null && (
@@ -243,10 +359,17 @@ export function DoctorPage() {
           </div>
         )}
         <div className="composer">
-          <button className="attach-button" type="button" aria-label={t('attach')} onClick={() => inputRef.current?.click()}><Plus size={20} /></button>
-          <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(event) => selectFile(event.target.files?.[0])} />
+          <button className="attach-button" type="button" aria-label={t('attach')} disabled={loading} onClick={() => inputRef.current?.click()}><Plus size={20} /></button>
+          <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={loading} onChange={(event) => selectFile(event.target.files?.[0])} />
           <input className="chat-input" value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void send() }} placeholder={t('chatPlaceholder')} aria-label="Chat message" />
-          <button className="send-button" type="button" onClick={() => void send()} disabled={loading}><Send size={17} /><span>{t('send')}</span></button>
+          {loading ? (
+            <button className="stop-button" type="button" onClick={stopResponse} aria-label={t('stopGeneration')}>
+              <Square size={15} fill="currentColor" />
+              <span>{t('stopGeneration')}</span>
+            </button>
+          ) : (
+            <button className="send-button" type="button" onClick={() => void send()}><Send size={17} /><span>{t('send')}</span></button>
+          )}
         </div>
       </div>
     </div>
@@ -256,12 +379,22 @@ export function DoctorPage() {
 function DiagnosisReportCard({
   result,
   isStreaming,
+  copied,
+  onCopy,
 }: {
   result: DiagnosisResult
   isStreaming: boolean
+  copied: boolean
+  onCopy: (text: string) => void
 }) {
   const { t } = useTranslation()
   const statusClass = result.status === 'healthy' ? 'healthy' : 'diseased'
+  const copiedText = [
+    `${t('plantExpected')} ${result.plant}`,
+    result.condition,
+    `${t('modelScore')}: ${result.confidence}%`,
+    result.explanation,
+  ].filter(Boolean).join('\n\n')
   return (
     <article className="assistant-report">
       <div className="report-top">
@@ -269,7 +402,19 @@ function DiagnosisReportCard({
           <span className={`status-pill ${statusClass}`}>{result.status === 'healthy' ? t('healthy') : t('diseased')}</span>
           {result.isMock && <small>{t('mockLabel')}</small>}
         </div>
-        <span className="report-kind"><Sparkles size={15} aria-hidden="true" />{t('imageAnalysis')}</span>
+        <div className="report-actions">
+          <span className="report-kind"><Sparkles size={15} aria-hidden="true" />{t('imageAnalysis')}</span>
+          <button
+            className="copy-response"
+            type="button"
+            disabled={isStreaming}
+            onClick={() => onCopy(copiedText)}
+            aria-label={t('copyResponse')}
+          >
+            {copied ? <Check size={15} /> : <Copy size={15} />}
+            <span>{copied ? t('copiedResponse') : t('copyResponse')}</span>
+          </button>
+        </div>
       </div>
 
       <div className="diagnosis-heading">
@@ -281,7 +426,6 @@ function DiagnosisReportCard({
         <div className="confidence-label">
           <div>
             <span>{t('modelScore')}</span>
-            <small>{t('scoreDisclaimer')}</small>
           </div>
           <strong>{result.confidence}%</strong>
         </div>
@@ -298,19 +442,11 @@ function DiagnosisReportCard({
         </div>
       </section>
 
-      {result.confidence < 70 && (
-        <div className="low-confidence">
-          <CircleAlert size={17} aria-hidden="true" />
-          <span>{t('lowConfidence')}</span>
-        </div>
-      )}
-
       {(result.explanation || isStreaming) && (
-        <section className="gemini-explanation" aria-busy={isStreaming}>
+        <section className="interpretation-panel" aria-busy={isStreaming}>
           <div className="interpretation-heading">
             <span className="interpretation-icon"><Sparkles size={17} aria-hidden="true" /></span>
             <h3>{t('interpretationTitle')}</h3>
-            <span className="source-badge">Gemini</span>
           </div>
           {result.explanation ? (
             <FormattedAnswer text={result.explanation} streaming={isStreaming} />
@@ -340,10 +476,6 @@ function DiagnosisReportCard({
         </section>
       )}
 
-      <div className="report-footer-note">
-        <Leaf size={16} aria-hidden="true" />
-        <span>{t('disclaimer')}</span>
-      </div>
     </article>
   )
 }

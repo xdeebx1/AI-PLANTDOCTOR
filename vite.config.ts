@@ -17,12 +17,18 @@ export default defineConfig(({ mode }) => {
           return
         }
 
+        const controller = new AbortController()
+        res.on('close', () => {
+          if (!res.writableEnded) controller.abort()
+        })
+
         let rawBody = ''
         req.on('data', (chunk: Buffer) => {
           rawBody += chunk.toString()
         })
         req.on('end', async () => {
           try {
+            if (controller.signal.aborted) return
             const body = JSON.parse(rawBody) as GeminiRequest
             const apiKey = env.GEMINI_API_KEY
             if (!apiKey) {
@@ -49,10 +55,11 @@ export default defineConfig(({ mode }) => {
             res.setHeader('X-Accel-Buffering', 'no')
             res.flushHeaders()
             await streamGeminiAnswer(body, apiKey, (text) => {
-              res.write(`data: ${JSON.stringify({ text })}\n\n`)
-            })
-            res.write('data: [DONE]\n\n')
+              if (!controller.signal.aborted) res.write(`data: ${JSON.stringify({ text })}\n\n`)
+            }, fetch, controller.signal)
+            if (!controller.signal.aborted) res.write('data: [DONE]\n\n')
           } catch {
+            if (controller.signal.aborted) return
             if (!res.headersSent) {
               res.statusCode = 502
               res.setHeader('Content-Type', 'application/json; charset=utf-8')
@@ -61,7 +68,7 @@ export default defineConfig(({ mode }) => {
             }
             res.write(`data: ${JSON.stringify({ error: 'Gemini service unavailable' })}\n\n`)
           } finally {
-            if (!res.writableEnded) res.end()
+            if (!controller.signal.aborted && !res.writableEnded) res.end()
           }
         })
       })

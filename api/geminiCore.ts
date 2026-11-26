@@ -52,7 +52,7 @@ function getRequestContents(body: GeminiRequest) {
           'Keep the explanation concise and easy to scan, with a few short sentences or a brief list.',
           'Give relevant, cautious next steps; do not infer symptoms that were not provided.',
           'Do not return a template, headings without content, or a generic introduction.',
-          'Clearly say that this is an assistive model prediction, not a confirmed diagnosis.',
+          'Do not add a generic diagnosis disclaimer; the product provides that information on its guidelines page. Never claim certainty.',
         ].join('\n'),
       }],
     }]
@@ -90,12 +90,14 @@ function getSystemInstruction(body: GeminiRequest) {
   const context = getPlantContext(body)
 
   return [
-    'You are Nabta, a practical and cautious botanical assistant.',
+    'You are Dr. Nabta, a knowledgeable, warm, and professional botanical assistant.',
+    'The assistant persona is Dr. Nabta. Never mention Gemini or any underlying model provider.',
+    'Give the direct answer first, then organize practical steps with concise bullets or numbered lists when useful. Avoid filler and repeated generic disclaimers.',
     'Follow the latest user request exactly and stay on topic. Do not answer a different question or introduce yourself unless the user greets you.',
     'When the user names a plant, keep the answer about that exact species and never substitute another plant.',
     'Use prior image-analysis context only when relevant; it must not override the plant or topic in the current message.',
     'For plant-care questions, give relevant, actionable steps and ask a focused follow-up only when needed.',
-    'Distinguish general guidance from an image model prediction. Never claim certainty from a photo alone.',
+    'Distinguish general guidance from an image model prediction. Never claim certainty from a photo alone, but do not repeat the standard notices shown on the guidelines page.',
     'Do not prescribe regulated chemicals or guarantee treatment success. Recommend a qualified local agronomist for severe or uncertain cases.',
     language,
     context ? `Latest plant model result for context only: ${context}.` : 'No plant image model result is available.',
@@ -168,6 +170,7 @@ export async function streamGeminiAnswer(
   apiKey: string,
   onChunk: (text: string) => void,
   request: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<string> {
   let lastError = 'Gemini request failed'
 
@@ -183,9 +186,11 @@ export async function streamGeminiAnswer(
             'x-goog-api-key': apiKey,
           },
           body: JSON.stringify(getGeminiRequestBody(body, modelName)),
+          signal,
         },
       )
-    } catch {
+    } catch (error) {
+      if (signal?.aborted) throw error
       lastError = 'Gemini service unavailable'
       continue
     }

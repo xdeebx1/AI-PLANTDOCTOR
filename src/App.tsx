@@ -5,6 +5,7 @@ import { DoctorPage } from './pages/DoctorPage'
 import { EncyclopediaPage } from './pages/EncyclopediaPage'
 import { DiseaseDetailPage } from './pages/DiseaseDetailPage'
 import { AboutPage } from './pages/AboutPage'
+import { GuidelinesPage } from './pages/GuidelinesPage'
 
 export default function App() {
   return (
@@ -19,6 +20,7 @@ export default function App() {
           <Route path="/encyclopedia/:slug" element={<DiseaseDetailPage />} />
           <Route path="/diseases/:slug" element={<DiseaseDetailPage />} />
           <Route path="/about" element={<AboutPage />} />
+          <Route path="/guidelines" element={<GuidelinesPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

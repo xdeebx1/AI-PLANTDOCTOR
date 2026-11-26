@@ -1,6 +1,6 @@
 import type { DiagnosisResult } from './types'
 
-export async function getApiDiagnosis(file: File): Promise<DiagnosisResult> {
+export async function getApiDiagnosis(file: File, signal?: AbortSignal): Promise<DiagnosisResult> {
   const formData = new FormData()
   formData.append('image', file)
 
@@ -8,6 +8,7 @@ export async function getApiDiagnosis(file: File): Promise<DiagnosisResult> {
   const response = await fetch(`${baseUrl}/api/v1/diagnose`, {
     method: 'POST',
     body: formData,
+    signal,
   })
   if (!response.ok) throw new Error(`Diagnosis API returned ${response.status}`)
 

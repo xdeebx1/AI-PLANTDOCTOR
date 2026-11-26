@@ -6,6 +6,8 @@ interface StreamResponse {
   flushHeaders?: () => void
   write: (chunk: string) => boolean
   end: (chunk?: string) => void
+  on?: (event: 'close', listener: () => void) => void
+  writableEnded?: boolean
 }
 
 export default async function handler(request: {
@@ -44,6 +46,11 @@ export default async function handler(request: {
     return
   }
 
+  const controller = new AbortController()
+  response.on?.('close', () => {
+    if (!response.writableEnded) controller.abort()
+  })
+
   response.status(200)
   response.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
   response.setHeader('Cache-Control', 'no-cache, no-transform')
@@ -53,12 +60,14 @@ export default async function handler(request: {
 
   try {
     await streamGeminiAnswer(body, apiKey, (text) => {
-      response.write(`data: ${JSON.stringify({ text })}\n\n`)
-    })
-    response.write('data: [DONE]\n\n')
+      if (!controller.signal.aborted) response.write(`data: ${JSON.stringify({ text })}\n\n`)
+    }, fetch, controller.signal)
+    if (!controller.signal.aborted) response.write('data: [DONE]\n\n')
   } catch {
-    response.write(`data: ${JSON.stringify({ error: 'Gemini service unavailable' })}\n\n`)
+    if (!controller.signal.aborted) {
+      response.write(`data: ${JSON.stringify({ error: 'Plant assistant is temporarily unavailable' })}\n\n`)
+    }
   } finally {
-    response.end()
+    if (!controller.signal.aborted) response.end()
   }
 }

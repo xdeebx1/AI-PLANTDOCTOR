@@ -89,8 +89,14 @@ describe('Gemini request construction', () => {
     expect(requestBody.systemInstruction.parts[0].text).toContain(
       'Top prediction: plant=Tomato; condition=Late blight; confidence for this complete class=82%',
     )
+    expect(requestBody.systemInstruction.parts[0].text).toContain(
+      'You are Dr. Nabta',
+    )
+    expect(requestBody.systemInstruction.parts[0].text).toContain(
+      'Never mention Gemini or any underlying model provider.',
+    )
     expect(requestBody.contents[0].parts[0].text).toContain(
-      'assistive model prediction, not a confirmed diagnosis',
+      'Do not add a generic diagnosis disclaimer',
     )
     expect(requestBody.contents[0].parts[0].text).toContain(
       'do not repeat or relist those percentages',
@@ -114,5 +120,25 @@ describe('Gemini request construction', () => {
       ),
     ).resolves.toBe('A useful answer.')
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('passes cancellation to the provider and does not retry an aborted request', async () => {
+    const controller = new AbortController()
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
+      expect(init?.signal).toBe(controller.signal)
+      controller.abort()
+      throw new DOMException('Aborted', 'AbortError')
+    })
+
+    await expect(
+      streamGeminiAnswer(
+        { mode: 'chat', language: 'en', message: 'Tell me about basil.' },
+        'test-key',
+        () => undefined,
+        fetchMock,
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })

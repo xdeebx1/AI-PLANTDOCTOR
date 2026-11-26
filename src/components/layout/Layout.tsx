@@ -28,6 +28,7 @@ export function Layout() {
           <NavLink to="/doctor">{t('navDoctor')}</NavLink>
           <NavLink to="/encyclopedia">{t('navLibrary')}</NavLink>
           <NavLink to="/about">{t('navAbout')}</NavLink>
+          <NavLink to="/guidelines">{t('navGuidelines')}</NavLink>
         </nav>
         <div className="header-actions">
           <button className="language-pill" type="button" onClick={switchLanguage}>
@@ -57,6 +58,7 @@ export function Layout() {
               <NavLink to="/doctor" onClick={() => setDrawerOpen(false)}>{t('navDoctor')}</NavLink>
               <NavLink to="/encyclopedia" onClick={() => setDrawerOpen(false)}>{t('navLibrary')}</NavLink>
               <NavLink to="/about" onClick={() => setDrawerOpen(false)}>{t('navAbout')}</NavLink>
+              <NavLink to="/guidelines" onClick={() => setDrawerOpen(false)}>{t('navGuidelines')}</NavLink>
             </nav>
           </aside>
         </div>

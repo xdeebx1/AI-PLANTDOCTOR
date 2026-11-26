@@ -14,6 +14,39 @@ interface WeightManifest {
 
 let modelPromise: Promise<tf.LayersModel> | null = null
 
+function waitWithAbort<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return operation
+  if (signal.aborted) return Promise.reject(new DOMException('Request stopped', 'AbortError'))
+
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const cleanup = () => signal.removeEventListener('abort', abort)
+    const abort = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(new DOMException('Request stopped', 'AbortError'))
+    }
+
+    signal.addEventListener('abort', abort, { once: true })
+    operation.then(
+      (value) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve(value)
+      },
+      (error: unknown) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(error)
+      },
+    )
+    if (signal.aborted) abort()
+  })
+}
+
 function buildModel() {
   const model = tf.sequential()
 
@@ -118,15 +151,19 @@ async function imageFileToTensor(file: File) {
   }
 }
 
-export async function getBrowserDiagnosis(file: File): Promise<DiagnosisResult> {
-  const model = await loadModel()
+export async function getBrowserDiagnosis(file: File, signal?: AbortSignal): Promise<DiagnosisResult> {
+  const model = await waitWithAbort(loadModel(), signal)
   const input = await imageFileToTensor(file)
-
-  const probabilities = tf.tidy(() => {
-    const output = model.predict(input) as tf.Tensor
-    return Array.from(output.dataSync() as Float32Array)
-  })
-  input.dispose()
+  let output: tf.Tensor | undefined
+  let probabilities: number[]
+  try {
+    if (signal?.aborted) throw new DOMException('Request stopped', 'AbortError')
+    output = model.predict(input) as tf.Tensor
+    probabilities = Array.from(await waitWithAbort(output.data(), signal))
+  } finally {
+    output?.dispose()
+    input.dispose()
+  }
 
   const ranked = probabilities
     .map((confidence, index) => ({ confidence, index }))

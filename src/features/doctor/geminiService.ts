@@ -48,15 +48,18 @@ async function readGeminiStream(
 async function requestGeminiStream(
   payload: object,
   onChunk: GeminiChunkHandler,
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
   try {
     const response = await fetch('/api/gemini', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal,
     })
     return await readGeminiStream(response, onChunk)
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw error
     return undefined
   }
 }
@@ -70,8 +73,9 @@ export async function explainDiagnosis(
     language: 'ar' | 'en'
   },
   onChunk: GeminiChunkHandler,
+  signal?: AbortSignal,
 ) {
-  return requestGeminiStream(payload, onChunk)
+  return requestGeminiStream(payload, onChunk, signal)
 }
 
 export interface BotanicalChatMessage {
@@ -91,6 +95,7 @@ export async function askBotanicalChat(
     }
   },
   onChunk: GeminiChunkHandler,
+  signal?: AbortSignal,
 ) {
-  return requestGeminiStream({ mode: 'chat', ...payload }, onChunk)
+  return requestGeminiStream({ mode: 'chat', ...payload }, onChunk, signal)
 }
