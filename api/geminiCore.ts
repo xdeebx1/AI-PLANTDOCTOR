@@ -12,6 +12,7 @@ export interface GeminiRequest {
 
 interface GeminiResponse {
   candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+  error?: { message?: string }
 }
 
 const MODEL_NAMES = [
@@ -100,9 +101,71 @@ function getSystemInstruction(body: GeminiRequest) {
   ].join('\n')
 }
 
-export async function generateGeminiAnswer(
+function getGeminiRequestBody(body: GeminiRequest, modelName: string) {
+  return {
+    systemInstruction: {
+      parts: [{ text: getSystemInstruction(body) }],
+    },
+    contents: getRequestContents(body),
+    generationConfig: {
+      temperature: 0.2,
+      maxOutputTokens: 768,
+      thinkingConfig: modelName.startsWith('gemini-3')
+        ? { thinkingLevel: 'low' }
+        : { thinkingBudget: 0 },
+    },
+  }
+}
+
+async function consumeGeminiStream(
+  response: Response,
+  onChunk: (text: string) => void,
+): Promise<string> {
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error('Gemini stream is unavailable')
+
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let answer = ''
+
+  const readEvent = (event: string) => {
+    const data = event
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trimStart())
+      .join('\n')
+    if (!data || data === '[DONE]') return
+
+    const parsed = JSON.parse(data) as GeminiResponse
+    if (parsed.error) throw new Error('Gemini stream returned an error')
+
+    const text = parsed.candidates?.[0]?.content?.parts
+      ?.map((part) => part.text ?? '')
+      .join('')
+    if (!text) return
+
+    answer += text
+    onChunk(text)
+  }
+
+  while (true) {
+    const { done, value } = await reader.read()
+    buffer += decoder.decode(value, { stream: !done })
+    const events = buffer.split(/\r?\n\r?\n/)
+    buffer = events.pop() ?? ''
+    events.forEach(readEvent)
+    if (done) break
+  }
+
+  if (buffer.trim()) readEvent(buffer)
+  if (!answer.trim()) throw new Error('Gemini returned an empty answer')
+  return answer
+}
+
+export async function streamGeminiAnswer(
   body: GeminiRequest,
   apiKey: string,
+  onChunk: (text: string) => void,
   request: typeof fetch = fetch,
 ): Promise<string> {
   let lastError = 'Gemini request failed'
@@ -111,26 +174,14 @@ export async function generateGeminiAnswer(
     let response: Response
     try {
       response = await request(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:streamGenerateContent?alt=sse`,
         {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'x-goog-api-key': apiKey,
           },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: getSystemInstruction(body) }],
-            },
-            contents: getRequestContents(body),
-            generationConfig: {
-              temperature: 0.2,
-              maxOutputTokens: 768,
-              thinkingConfig: modelName.startsWith('gemini-3')
-                ? { thinkingLevel: 'low' }
-                : { thinkingBudget: 0 },
-            },
-          }),
+          body: JSON.stringify(getGeminiRequestBody(body, modelName)),
         },
       )
     } catch {
@@ -138,9 +189,15 @@ export async function generateGeminiAnswer(
       continue
     }
 
-    const data = (await response.json()) as GeminiResponse
     if (!response.ok) {
-      lastError = `Gemini request failed (${response.status})`
+      const errorText = await response.text()
+      let providerMessage: string | undefined
+      try {
+        providerMessage = (JSON.parse(errorText) as GeminiResponse).error?.message
+      } catch {
+        providerMessage = undefined
+      }
+      lastError = providerMessage ?? `Gemini request failed (${response.status})`
       if ([400, 404, 429, 503].includes(response.status)) continue
       if ([401, 403].includes(response.status)) {
         throw new Error('Gemini authentication failed')
@@ -148,13 +205,16 @@ export async function generateGeminiAnswer(
       throw new Error(lastError)
     }
 
-    const answer = data.candidates?.[0]?.content?.parts
-      ?.map((part) => part.text ?? '')
-      .join('')
-      .trim()
-
-    if (answer) return answer
-    lastError = 'Gemini returned an empty answer'
+    let emittedChunk = false
+    try {
+      return await consumeGeminiStream(response, (text) => {
+        emittedChunk = true
+        onChunk(text)
+      })
+    } catch (error) {
+      if (emittedChunk) throw error
+      lastError = error instanceof Error ? error.message : 'Gemini stream failed'
+    }
   }
 
   throw new Error(lastError)

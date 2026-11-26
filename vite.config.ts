@@ -1,7 +1,7 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
-import { generateGeminiAnswer, type GeminiRequest } from './api/geminiCore.js'
+import { streamGeminiAnswer, type GeminiRequest } from './api/geminiCore.js'
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
@@ -42,17 +42,26 @@ export default defineConfig(({ mode }) => {
               return
             }
 
-            const answer = await generateGeminiAnswer(body, apiKey)
-            const isChat = body.mode === 'chat'
             res.statusCode = 200
-            res.setHeader('Content-Type', 'application/json')
-            res.end(
-              JSON.stringify(isChat ? { answer } : { explanation: answer }),
-            )
+            res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+            res.setHeader('Cache-Control', 'no-cache, no-transform')
+            res.setHeader('Connection', 'keep-alive')
+            res.setHeader('X-Accel-Buffering', 'no')
+            res.flushHeaders()
+            await streamGeminiAnswer(body, apiKey, (text) => {
+              res.write(`data: ${JSON.stringify({ text })}\n\n`)
+            })
+            res.write('data: [DONE]\n\n')
           } catch {
-            res.statusCode = 502
-            res.setHeader('Content-Type', 'application/json')
-            res.end(JSON.stringify({ error: 'Gemini service unavailable' }))
+            if (!res.headersSent) {
+              res.statusCode = 502
+              res.setHeader('Content-Type', 'application/json; charset=utf-8')
+              res.end(JSON.stringify({ error: 'Gemini service unavailable' }))
+              return
+            }
+            res.write(`data: ${JSON.stringify({ error: 'Gemini service unavailable' })}\n\n`)
+          } finally {
+            if (!res.writableEnded) res.end()
           }
         })
       })

@@ -173,6 +173,15 @@ img { display: block; max-width: 100%; }
 .clear-chat-button { min-height: 44px; border: 0; background: transparent; color: #5B665F; display: inline-flex; align-items: center; gap: 7px; cursor: pointer; font-size: 13px; }
 .assistant-chat-bubble { justify-self: end; max-width: 520px; border: 1px solid #E3E0D6; border-radius: 20px 20px 20px 4px; background: #FFFFFF; color: #1B2A22; padding: 16px 18px; }
 .assistant-chat-bubble p { margin: 0; line-height: 1.8; white-space: pre-wrap; }
+.formatted-answer { display: grid; gap: 10px; color: #4F5B54; font-size: 15px; line-height: 1.8; overflow-wrap: anywhere; }
+.formatted-answer p { margin: 0; }
+.formatted-answer h4 { margin: 4px 0 0; color: #1B2A22; font-size: 15px; font-weight: 600; }
+.formatted-answer ul, .formatted-answer ol { display: grid; gap: 6px; margin: 0; padding-inline-start: 24px; }
+.formatted-answer li { padding-inline-start: 4px; }
+.formatted-answer strong { color: #1B2A22; font-weight: 600; }
+.streaming-placeholder { display: flex; align-items: center; gap: 7px; color: #5B665F; font-size: 13px; }
+.streaming-cursor { display: inline-block; width: 2px; height: 1em; margin-inline-start: 3px; vertical-align: text-bottom; background: #1F5D3A; animation: cursor-blink .8s step-end infinite; }
+@keyframes cursor-blink { 50% { opacity: 0; } }
 .user-bubble { justify-self: start; width: fit-content; max-width: 420px; border-radius: 20px 20px 4px 20px; background: #1F5D3A; color: #FFFFFF; padding: 12px; }
 .user-bubble img { width: 160px; height: 160px; object-fit: cover; border-radius: 12px; margin-bottom: 8px; }
 .user-bubble p { margin: 4px 6px 2px; line-height: 1.7; }
@@ -201,8 +210,8 @@ html[dir="rtl"] .user-bubble { border-radius: 20px 20px 20px 4px; }
 .report-tile h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
 .report-tile p { margin: 0; color: #5B665F; font-size: 14px; }
 .report-footer-note { margin-top: 14px; border-radius: 14px; background: #FBF1DE; color: #6B4A0F; padding: 12px 14px; font-size: 13px; }
-.gemini-explanation { margin-top: 14px; border: 1px solid #E3E0D6; border-radius: 14px; background: #FBFAF7; padding: 14px; }
-.gemini-explanation h3 { margin: 0 0 6px; font-size: 15px; }
+.gemini-explanation { margin-top: 20px; border: 1px solid #E3E0D6; border-radius: 14px; background: #FBFAF7; padding: 16px; }
+.gemini-explanation h3 { margin: 0 0 10px; color: #1F5D3A; font-size: 15px; font-weight: 600; }
 .gemini-explanation p { margin: 0; color: #4F5B54; line-height: 1.7; }
 .followups { margin-top: 16px; }
 .loading-row { display: flex; align-items: center; gap: 6px; min-height: 44px; color: #5B665F; font-size: 13px; }

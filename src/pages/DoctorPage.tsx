@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, Send, Trash2 } from 'lucide-react'
+import { FormattedAnswer } from '../components/FormattedAnswer'
 import { diagnosisService } from '../features/doctor/diagnosisService'
 import { askBotanicalChat, explainDiagnosis } from '../features/doctor/geminiService'
 import type { BotanicalChatMessage } from '../features/doctor/geminiService'
@@ -24,7 +25,7 @@ export function DoctorPage() {
   const [previewName, setPreviewName] = useState(() => sessionStorage.getItem('nabta-home-name') || '')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [loading, setLoading] = useState(false)
-  const [loadingKind, setLoadingKind] = useState<'chat' | 'analysis'>('chat')
+  const [streamingTurnId, setStreamingTurnId] = useState<number | null>(null)
   const [error, setError] = useState('')
   const [turns, setTurns] = useState<ChatTurn[]>(() => {
     try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]') as ChatTurn[] }
@@ -69,7 +70,7 @@ export function DoctorPage() {
     setLoading(true)
 
     if (!preview) {
-      setLoadingKind('chat')
+      setStreamingTurnId(turn.id)
       try {
         const language = document.documentElement.lang === 'ar' ? 'ar' : 'en'
         const history: BotanicalChatMessage[] = turns.flatMap((item) => {
@@ -95,15 +96,24 @@ export function DoctorPage() {
                 confidence: lastResult.confidence,
               }
             : undefined,
+        }, (chunk) => {
+          setTurns((current) => current.map((item) =>
+            item.id === turn.id
+              ? { ...item, assistantText: (item.assistantText ?? '') + chunk }
+              : item,
+          ))
         })
         if (!answer) throw new Error(t('geminiUnavailable'))
-        setTurns((current) => current.map((item) =>
-          item.id === turn.id ? { ...item, assistantText: answer } : item,
-        ))
       } catch (caught) {
+        setTurns((current) => current.map((item) =>
+          item.id === turn.id && !item.assistantText
+            ? { ...item, assistantText: undefined }
+            : item,
+        ))
         setError(caught instanceof Error ? caught.message : t('geminiUnavailable'))
       } finally {
         setLoading(false)
+        setStreamingTurnId(null)
       }
       return
     }
@@ -111,7 +121,6 @@ export function DoctorPage() {
     setPreview('')
     setPreviewName('')
     setSelectedFile(null)
-    setLoadingKind('analysis')
     try {
       let file = selectedFile
       if (!file && preview) {
@@ -120,6 +129,10 @@ export function DoctorPage() {
       }
       if (!file) file = new File([''], previewName || 'leaf.jpg', { type: 'image/jpeg' })
       const result = await diagnosisService.diagnose(file)
+      setTurns((current) => current.map((item) =>
+        item.id === turn.id ? { ...item, result } : item,
+      ))
+      setStreamingTurnId(turn.id)
       const language = document.documentElement.lang === 'ar' ? 'ar' : 'en'
       const explanation = await explainDiagnosis({
         plant: result.plant,
@@ -127,16 +140,25 @@ export function DoctorPage() {
         confidence: result.confidence,
         alternatives: result.alternatives,
         language,
+      }, (chunk) => {
+        setTurns((current) => current.map((item) =>
+          item.id === turn.id && item.result
+            ? {
+                ...item,
+                result: {
+                  ...item.result,
+                  explanation: (item.result.explanation ?? '') + chunk,
+                },
+              }
+            : item,
+        ))
       })
-      setTurns((current) => current.map((item) =>
-        item.id === turn.id
-          ? { ...item, result: explanation ? { ...result, explanation } : result }
-          : item,
-      ))
+      if (!explanation) setError(t('geminiUnavailable'))
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'تعذر إكمال التحليل.')
     } finally {
       setLoading(false)
+      setStreamingTurnId(null)
     }
   }
 
@@ -178,18 +200,31 @@ export function DoctorPage() {
             </article>
             {turn.assistantText && (
               <article className="assistant-chat-bubble">
-                <p>{turn.assistantText}</p>
+                <FormattedAnswer
+                  text={turn.assistantText}
+                  streaming={streamingTurnId === turn.id}
+                />
+              </article>
+            )}
+            {streamingTurnId === turn.id && !turn.assistantText && !turn.result && (
+              <article className="assistant-chat-bubble streaming-placeholder" role="status">
+                <span className="loading-dot" /><span className="loading-dot" /><span className="loading-dot" />
+                <span>{t('loadingChat')}</span>
               </article>
             )}
             {turn.result && (
-              <DiagnosisReportCard result={turn.result} onAsk={(prompt) => void send(prompt)} />
+              <DiagnosisReportCard
+                result={turn.result}
+                isStreaming={streamingTurnId === turn.id}
+                onAsk={(prompt) => void send(prompt)}
+              />
             )}
           </div>
         ))}
-        {loading && (
+        {loading && streamingTurnId === null && (
           <div className="loading-row" role="status">
             <span className="loading-dot" /><span className="loading-dot" /><span className="loading-dot" />
-            <span>{loadingKind === 'chat' ? t('loadingChat') : t('loadingReport')}</span>
+            <span>{t('loadingReport')}</span>
           </div>
         )}
         {error && <p className="chat-error" role="alert">{error}</p>}
@@ -217,9 +252,11 @@ export function DoctorPage() {
 
 function DiagnosisReportCard({
   result,
+  isStreaming,
   onAsk,
 }: {
   result: DiagnosisResult
+  isStreaming: boolean
   onAsk: (prompt: string) => void
 }) {
   const { t } = useTranslation()
@@ -244,6 +281,19 @@ function DiagnosisReportCard({
           </div>
         ))}
       </div>
+      {(result.explanation || isStreaming) && (
+        <section className="gemini-explanation" aria-busy={isStreaming}>
+          <h3>{t('geminiExplanation')}</h3>
+          {result.explanation ? (
+            <FormattedAnswer text={result.explanation} streaming={isStreaming} />
+          ) : (
+            <div className="streaming-placeholder" role="status">
+              <span className="loading-dot" /><span className="loading-dot" /><span className="loading-dot" />
+              <span>{t('loadingExplanation')}</span>
+            </div>
+          )}
+        </section>
+      )}
       <div className="report-grid">
         {[
           [t('symptoms'), result.symptoms],
@@ -254,12 +304,6 @@ function DiagnosisReportCard({
           <section className="report-tile" key={title}><h3>{title}</h3><p>{text || t('review')}</p></section>
         ))}
       </div>
-      {result.explanation && (
-        <section className="gemini-explanation">
-          <h3>شرح Gemini / Gemini explanation</h3>
-          <p>{result.explanation}</p>
-        </section>
-      )}
       <div className="report-footer-note">{t('disclaimer')}</div>
       <div className="followups">
         {(t('prompts', { returnObjects: true }) as string[]).map((item) => (

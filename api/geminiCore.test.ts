@@ -1,20 +1,29 @@
 import { describe, expect, it, vi } from 'vitest'
-import { generateGeminiAnswer, type GeminiRequest } from './geminiCore.js'
+import { streamGeminiAnswer, type GeminiRequest } from './geminiCore.js'
 
-function successResponse(text: string): Response {
-  return new Response(
-    JSON.stringify({
-      candidates: [{ content: { parts: [{ text }] } }],
-    }),
-    { status: 200, headers: { 'Content-Type': 'application/json' } },
-  )
+function streamingResponse(parts: string[]): Response {
+  const encoder = new TextEncoder()
+  const payload = parts
+    .map((text) => `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] })}\n\n`)
+    .join('') + 'data: [DONE]\n\n'
+  const bytes = encoder.encode(payload)
+
+  return new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes.slice(0, 19))
+      controller.enqueue(bytes.slice(19, 53))
+      controller.enqueue(bytes.slice(53))
+      controller.close()
+    },
+  }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
 }
 
 describe('Gemini request construction', () => {
-  it('sends a direct chat message separately from system instructions and history', async () => {
+  it('streams a direct chat answer with structured conversation history', async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-      successResponse('Water when the top soil feels dry and let excess drain.'),
+      streamingResponse(['Water when the top soil feels dry ', 'and let excess drain.']),
     )
+    const streamed: string[] = []
     const payload: GeminiRequest = {
       mode: 'chat',
       language: 'en',
@@ -22,7 +31,7 @@ describe('Gemini request construction', () => {
       history: [{ role: 'assistant', content: 'I can help with plant care.' }],
     }
 
-    const answer = await generateGeminiAnswer(payload, 'test-key', fetchMock)
+    const answer = await streamGeminiAnswer(payload, 'test-key', (chunk) => streamed.push(chunk), fetchMock)
     const [url, init] = fetchMock.mock.calls[0]
     const requestBody = JSON.parse(String(init?.body)) as {
       systemInstruction: { parts: Array<{ text: string }> }
@@ -34,7 +43,9 @@ describe('Gemini request construction', () => {
     }
 
     expect(answer).toContain('Water when')
+    expect(streamed.join('')).toBe(answer)
     expect(url).not.toContain('test-key')
+    expect(url).toContain(':streamGenerateContent?alt=sse')
     expect(new Headers(init?.headers).get('x-goog-api-key')).toBe('test-key')
     expect(requestBody.systemInstruction.parts[0].text).toContain(
       'Do not answer a different question or introduce yourself unless the user greets you.',
@@ -57,7 +68,7 @@ describe('Gemini request construction', () => {
 
   it('includes the detected class and cautious diagnosis instructions for image results', async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-      successResponse('The model suggests tomato late blight; verify the symptoms.'),
+      streamingResponse(['The model suggests tomato late blight; verify the symptoms.']),
     )
     const payload: GeminiRequest = {
       mode: 'explain',
@@ -68,7 +79,7 @@ describe('Gemini request construction', () => {
       alternatives: [{ name: 'Early blight', confidence: 10 }],
     }
 
-    await generateGeminiAnswer(payload, 'test-key', fetchMock)
+    await streamGeminiAnswer(payload, 'test-key', () => undefined, fetchMock)
     const [, init] = fetchMock.mock.calls[0]
     const requestBody = JSON.parse(String(init?.body)) as {
       systemInstruction: { parts: Array<{ text: string }> }
@@ -89,12 +100,13 @@ describe('Gemini request construction', () => {
   it('falls back to the next model on temporary provider failures', async () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response('{}', { status: 400 }))
-      .mockResolvedValueOnce(successResponse('A useful answer.'))
+      .mockResolvedValueOnce(streamingResponse(['A useful answer.']))
 
     await expect(
-      generateGeminiAnswer(
+      streamGeminiAnswer(
         { mode: 'chat', language: 'en', message: 'How do I water basil?' },
         'test-key',
+        () => undefined,
         fetchMock,
       ),
     ).resolves.toBe('A useful answer.')
