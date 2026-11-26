@@ -1,0 +1,224 @@
+{
+  "inputShape": [
+    160,
+    160,
+    3
+  ],
+  "outputShape": [
+    38
+  ],
+  "byteOrder": "little-endian",
+  "weights": [
+    {
+      "name": "weight_0",
+      "shape": [
+        3,
+        3,
+        3,
+        16
+      ],
+      "dtype": "float32",
+      "offset": 0,
+      "length": 432
+    },
+    {
+      "name": "weight_1",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offset": 432,
+      "length": 16
+    },
+    {
+      "name": "weight_2",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offset": 448,
+      "length": 16
+    },
+    {
+      "name": "weight_3",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offset": 464,
+      "length": 16
+    },
+    {
+      "name": "weight_4",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offset": 480,
+      "length": 16
+    },
+    {
+      "name": "weight_5",
+      "shape": [
+        3,
+        3,
+        16,
+        32
+      ],
+      "dtype": "float32",
+      "offset": 496,
+      "length": 4608
+    },
+    {
+      "name": "weight_6",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offset": 5104,
+      "length": 32
+    },
+    {
+      "name": "weight_7",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offset": 5136,
+      "length": 32
+    },
+    {
+      "name": "weight_8",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offset": 5168,
+      "length": 32
+    },
+    {
+      "name": "weight_9",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offset": 5200,
+      "length": 32
+    },
+    {
+      "name": "weight_10",
+      "shape": [
+        3,
+        3,
+        32,
+        64
+      ],
+      "dtype": "float32",
+      "offset": 5232,
+      "length": 18432
+    },
+    {
+      "name": "weight_11",
+      "shape": [
+        64
+      ],
+      "dtype": "float32",
+      "offset": 23664,
+      "length": 64
+    },
+    {
+      "name": "weight_12",
+      "shape": [
+        64
+      ],
+      "dtype": "float32",
+      "offset": 23728,
+      "length": 64
+    },
+    {
+      "name": "weight_13",
+      "shape": [
+        64
+      ],
+      "dtype": "float32",
+      "offset": 23792,
+      "length": 64
+    },
+    {
+      "name": "weight_14",
+      "shape": [
+        64
+      ],
+      "dtype": "float32",
+      "offset": 23856,
+      "length": 64
+    },
+    {
+      "name": "weight_15",
+      "shape": [
+        3,
+        3,
+        64,
+        128
+      ],
+      "dtype": "float32",
+      "offset": 23920,
+      "length": 73728
+    },
+    {
+      "name": "weight_16",
+      "shape": [
+        128
+      ],
+      "dtype": "float32",
+      "offset": 97648,
+      "length": 128
+    },
+    {
+      "name": "weight_17",
+      "shape": [
+        128
+      ],
+      "dtype": "float32",
+      "offset": 97776,
+      "length": 128
+    },
+    {
+      "name": "weight_18",
+      "shape": [
+        128
+      ],
+      "dtype": "float32",
+      "offset": 97904,
+      "length": 128
+    },
+    {
+      "name": "weight_19",
+      "shape": [
+        128
+      ],
+      "dtype": "float32",
+      "offset": 98032,
+      "length": 128
+    },
+    {
+      "name": "weight_20",
+      "shape": [
+        128,
+        38
+      ],
+      "dtype": "float32",
+      "offset": 98160,
+      "length": 4864
+    },
+    {
+      "name": "weight_21",
+      "shape": [
+        38
+      ],
+      "dtype": "float32",
+      "offset": 103024,
+      "length": 38
+    }
+  ]
+}
