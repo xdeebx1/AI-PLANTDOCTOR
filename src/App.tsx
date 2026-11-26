@@ -6,10 +6,12 @@ import { EncyclopediaPage } from './pages/EncyclopediaPage'
 import { DiseaseDetailPage } from './pages/DiseaseDetailPage'
 import { AboutPage } from './pages/AboutPage'
 import { GuidelinesPage } from './pages/GuidelinesPage'
+import { SeoMetadata } from './components/SeoMetadata'
 
 export default function App() {
   return (
     <BrowserRouter>
+      <SeoMetadata />
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<HomePage />} />

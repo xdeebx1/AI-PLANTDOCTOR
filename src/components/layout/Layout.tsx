@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Leaf, Menu, X } from 'lucide-react'
+import { Menu, X } from 'lucide-react'
 
 export function Layout() {
   const { t, i18n } = useTranslation()
@@ -20,7 +20,7 @@ export function Layout() {
     <div className="app-shell">
       <header className="site-header">
         <Link to="/" className="brand" aria-label="Nabta">
-          <Leaf size={22} strokeWidth={1.8} />
+          <img className="brand-mark" src="/favicon.svg" alt="" />
           <span>{isArabic ? 'نبتة' : 'Nabta'}</span>
         </Link>
         <nav className="desktop-nav" aria-label="Primary navigation">
@@ -50,7 +50,7 @@ export function Layout() {
         <div className="drawer-backdrop" role="presentation" onMouseDown={() => setDrawerOpen(false)}>
           <aside className="mobile-drawer" role="dialog" aria-modal="true" aria-label="Navigation" onMouseDown={(event) => event.stopPropagation()}>
             <div className="drawer-head">
-              <span className="brand"><Leaf size={22} /><span>{isArabic ? 'نبتة' : 'Nabta'}</span></span>
+              <span className="brand"><img className="brand-mark" src="/favicon.svg" alt="" /><span>{isArabic ? 'نبتة' : 'Nabta'}</span></span>
               <button className="icon-button" type="button" aria-label="Close navigation" onClick={() => setDrawerOpen(false)}><X size={20} /></button>
             </div>
             <nav className="drawer-nav">

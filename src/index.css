@@ -59,6 +59,7 @@ img { display: block; max-width: 100%; }
   font-weight: 600;
   justify-self: start;
 }
+.brand-mark { width: 28px; height: 28px; flex-shrink: 0; }
 .desktop-nav { display: flex; align-items: center; gap: 32px; }
 .desktop-nav a { min-height: 44px; display: inline-flex; align-items: center; color: #1B2A22; font-size: 15px; }
 .desktop-nav a.active { color: #1F5D3A; font-weight: 600; }

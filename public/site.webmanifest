@@ -1,0 +1,25 @@
+{
+  "name": "نبتة | NABTA - مساعد صحة النبات",
+  "short_name": "نبتة",
+  "description": "مساعد ثنائي اللغة لتحليل صحة النباتات والإجابة عن أسئلة العناية النباتية.",
+  "lang": "ar",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F5F7F1",
+  "theme_color": "#1F5D3A",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
