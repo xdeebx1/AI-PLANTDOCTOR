@@ -1,3 +1,5 @@
+export type DiagnosisVerdict = 'ok' | 'unsure' | 'not_plant'
+
 export type DiagnosisStatus = 'healthy' | 'diseased'
 
 export interface Alternative {
@@ -17,5 +19,6 @@ export interface DiagnosisResult {
   treatment: string
   isMock: boolean
   explanation?: string
+  verdict?: DiagnosisVerdict
 }
 
