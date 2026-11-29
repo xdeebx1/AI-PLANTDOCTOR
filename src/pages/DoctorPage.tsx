@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Check, Copy, Plus, Send, Sparkles, Square, Trash2 } from 'lucide-react'
+import { AlertTriangle, BookOpen, Camera, Check, Copy, Crop, HelpCircle, ImageOff, ImagePlus, Leaf, RotateCcw, ScanLine, Send, Sparkles, Square, Stethoscope, Sun, Trash2, X } from 'lucide-react'
 import { FormattedAnswer } from '../components/FormattedAnswer'
+import { DirArrow } from '../components/ui/DirArrow'
+import { diseases } from '../data/diseases'
 import { diagnosisService } from '../features/doctor/diagnosisService'
 import { askBotanicalChat, explainDiagnosis } from '../features/doctor/geminiService'
 import { removeStandardDiagnosisNotice } from '../features/doctor/responseText'
@@ -14,6 +17,7 @@ interface ChatTurn {
   image?: string
   result?: DiagnosisResult
   assistantText?: string
+  notice?: { kind: 'not_plant' | 'low_confidence'; guesses?: Array<{ plant: string; condition: string; confidence: number }> }
   cancelled?: boolean
 }
 
@@ -45,7 +49,14 @@ function restoreChatHistory(): ChatTurn[] {
 
 export function DoctorPage() {
   const { t } = useTranslation()
-  const inputRef = useRef<HTMLInputElement>(null)
+  const galleryRef = useRef<HTMLInputElement>(null)
+  const cameraRef = useRef<HTMLInputElement>(null)
+  const endRef = useRef<HTMLDivElement>(null)
+  const autoSendRef = useRef(false)
+  const pickAutoRef = useRef(true)
+  const clearTimerRef = useRef<number | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
   const requestControllerRef = useRef<AbortController | null>(null)
   const activeTurnIdRef = useRef<number | null>(null)
   const [draft, setDraft] = useState('')
@@ -109,7 +120,7 @@ export function DoctorPage() {
     }
   }
 
-  const selectFile = (file?: File) => {
+  const selectFile = (file?: File, auto = false) => {
     if (!file) return
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       setError(t('unsupportedImage'))
@@ -120,7 +131,7 @@ export function DoctorPage() {
       return
     }
     setError('')
-    if (inputRef.current) inputRef.current.value = ''
+    autoSendRef.current = auto
     setPreviewName(file.name)
     setSelectedFile(file)
     const reader = new FileReader()
@@ -220,22 +231,11 @@ export function DoctorPage() {
       if (controller.signal.aborted) return
       if (result.verdict === 'not_plant' || result.verdict === 'low_confidence') {
         // Never present a weak guess as a diagnosis and never ask Gemini for a treatment plan for it.
-        const arabic = document.documentElement.lang === 'ar'
-        let message: string
-        if (result.verdict === 'not_plant') {
-          message = arabic
-            ? 'الصورة دي مش شكلها ورقة نبات. ارفع صورة قريبة وواضحة لورقة واحدة وهحاول أشخّصها.'
-            : 'This does not look like a plant leaf. Upload a clear close-up of a single leaf and I will try again.'
-        } else {
-          const lines = (result.guesses ?? []).map((guess, index) =>
-            `${index + 1}. ${guess.plant}: ${guess.condition} (${guess.confidence}%)`,
-          )
-          message = arabic
-            ? `**ثقة منخفضة.** دي أقرب التخمينات، مش تشخيص مؤكد:\n${lines.join('\n')}\nجرّب صورة أقرب وأوضح لورقة واحدة، ولو الأعراض شديدة اسأل مهندس زراعي.`
-            : `**Low confidence.** These are the closest guesses, not a confirmed diagnosis:\n${lines.join('\n')}\nTry a closer, clearer photo of one leaf, and ask a local agronomist if symptoms are severe.`
-        }
+        const notice: ChatTurn['notice'] = result.verdict === 'not_plant'
+          ? { kind: 'not_plant' }
+          : { kind: 'low_confidence', guesses: result.guesses ?? [] }
         setTurns((current) => current.map((item) =>
-          item.id === turn.id ? { ...item, assistantText: message } : item,
+          item.id === turn.id ? { ...item, notice } : item,
         ))
         return
       }
@@ -296,75 +296,130 @@ export function DoctorPage() {
     }
   }
 
+  useEffect(() => {
+    if (autoSendRef.current && preview) {
+      autoSendRef.current = false
+      void send()
+    }
+  })
+
+  const lastTurn = turns[turns.length - 1]
+  const lastLength = (lastTurn?.assistantText?.length ?? 0) + (lastTurn?.result?.explanation?.length ?? 0)
+  useEffect(() => {
+    if (turns.length === 0) return
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [turns.length, lastLength, lastTurn?.result, lastTurn?.notice, loading, error])
+
+  useEffect(() => () => { if (clearTimerRef.current) window.clearTimeout(clearTimerRef.current) }, [])
+
+  const clearChat = () => {
+    if (!confirmClear) {
+      setConfirmClear(true)
+      clearTimerRef.current = window.setTimeout(() => setConfirmClear(false), 4000)
+      return
+    }
+    requestControllerRef.current?.abort()
+    requestControllerRef.current = null
+    activeTurnIdRef.current = null
+    setLoading(false)
+    setStreamingTurnId(null)
+    setTurns([])
+    setError('')
+    setConfirmClear(false)
+    localStorage.removeItem(STORAGE_KEY)
+  }
+
+  const pick = (mode: 'camera' | 'gallery', auto = true) => {
+    pickAutoRef.current = auto
+    ;(mode === 'camera' ? cameraRef : galleryRef).current?.click()
+  }
+  const onDrop = (event: React.DragEvent) => {
+    event.preventDefault()
+    setDragging(false)
+    if (loading) return
+    selectFile(event.dataTransfer.files?.[0], true)
+  }
+
   return (
-    <div className="doctor-page">
-      <div className="chat-column">
-        {turns.length > 0 && (
+    <div
+      className={`doctor ${dragging ? 'is-dragging' : ''}`}
+      onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDragging(true) } }}
+      onDragLeave={(event) => { if (event.currentTarget === event.target) setDragging(false) }}
+      onDrop={onDrop}
+    >
+      <input ref={galleryRef} type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={loading} onChange={(event) => { selectFile(event.target.files?.[0], pickAutoRef.current); event.target.value = '' }} />
+      <input ref={cameraRef} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden disabled={loading} onChange={(event) => { selectFile(event.target.files?.[0], pickAutoRef.current); event.target.value = '' }} />
+      {dragging && <div className="doctor__drop-veil" aria-hidden="true"><ImagePlus size={40} />{t('dropHere')}</div>}
+
+      <div className="doctor__column">
+        {turns.length === 0 ? (
+          <section className="doctor-empty">
+            <span className="eyebrow"><Stethoscope size={15} aria-hidden="true" />{t('nabtaAssistant')}</span>
+            <h1>{t('doctorTitle')}</h1>
+            <p>{t('doctorEmptyCopy')}</p>
+
+            <div className="dropzone">
+              <span className="icon-badge icon-badge--lg"><ImagePlus size={28} aria-hidden="true" /></span>
+              <h2>{t('dropTitle')}</h2>
+              <p className="dropzone__hint">{t('dropHint')}</p>
+              <div className="dropzone__actions">
+                <button className="btn btn--lg" type="button" onClick={() => pick('camera')} disabled={loading}><Camera size={20} aria-hidden="true" />{t('takePhoto')}</button>
+                <button className="btn btn--secondary btn--lg" type="button" onClick={() => pick('gallery')} disabled={loading}><ImagePlus size={20} aria-hidden="true" />{t('chooseGallery')}</button>
+              </div>
+              <p className="dropzone__drag">{t('dragHint')}</p>
+            </div>
+
+            <ul className="tips">
+              <li><Crop size={18} aria-hidden="true" />{t('tipClose')}</li>
+              <li><Sun size={18} aria-hidden="true" />{t('tipLight')}</li>
+              <li><Leaf size={18} aria-hidden="true" />{t('tipOneLeaf')}</li>
+            </ul>
+
+            <div className="prompts">
+              <p>{t('orAsk')}</p>
+              <div className="prompts__list">
+                {(t('prompts', { returnObjects: true }) as string[]).map((prompt) => (
+                  <button className="chip" type="button" key={prompt} onClick={() => void send(prompt)}>{prompt}</button>
+                ))}
+              </div>
+            </div>
+          </section>
+        ) : (
           <div className="chat-toolbar">
-            <button
-              className="clear-chat-button"
-              type="button"
-              onClick={() => {
-                requestControllerRef.current?.abort()
-                requestControllerRef.current = null
-                activeTurnIdRef.current = null
-                setLoading(false)
-                setStreamingTurnId(null)
-                setTurns([])
-                setError('')
-                localStorage.removeItem(STORAGE_KEY)
-              }}
-            >
-              <Trash2 size={15} />
-              {t('clearChat')}
+            <h1 className="chat-toolbar__title">{t('doctorTitle')}</h1>
+            <button className={`btn btn--ghost btn--sm ${confirmClear ? 'is-danger' : ''}`} type="button" onClick={clearChat}>
+              <Trash2 size={16} aria-hidden="true" />
+              {confirmClear ? t('clearConfirm') : t('clearChat')}
             </button>
           </div>
         )}
-        {turns.length === 0 && (
-          <section className="doctor-empty">
-            <h1>{t('doctorTitle')}</h1>
-            <p>{t('doctorEmptyCopy')}</p>
-            <div className="prompt-grid">
-              {(t('prompts', { returnObjects: true }) as string[]).map((prompt) => (
-                <button className="prompt-chip" type="button" key={prompt} onClick={() => void send(prompt)}>{prompt}</button>
-              ))}
-            </div>
-          </section>
-        )}
+
         {turns.map((turn) => (
-          <div className="chat-turn" key={turn.id}>
-            <article className="user-bubble">
-              {turn.image && <img src={turn.image} alt="Uploaded leaf preview" />}
+          <div className="turn" key={turn.id}>
+            <article className="user-msg">
+              {turn.image && <img src={turn.image} alt={t('uploadedAlt')} />}
               <p>{turn.text}</p>
             </article>
             {turn.assistantText && (
-              <article className="assistant-chat-bubble">
-                <div className="assistant-message-label">
-                  <span><Sparkles size={15} aria-hidden="true" /></span>
+              <article className="bot-msg">
+                <div className="bot-msg__head">
+                  <span className="bot-avatar"><Sparkles size={16} aria-hidden="true" /></span>
                   <strong>{t('nabtaAssistant')}</strong>
-                  <button
-                    className="copy-response"
-                    type="button"
-                    disabled={streamingTurnId === turn.id}
-                    onClick={() => void copyResponse(turn.id, turn.assistantText ?? '')}
-                    aria-label={t('copyResponse')}
-                  >
+                  <button className="copy-btn" type="button" disabled={streamingTurnId === turn.id} onClick={() => void copyResponse(turn.id, turn.assistantText ?? '')} aria-label={t('copyResponse')}>
                     {copiedTurnId === turn.id ? <Check size={15} /> : <Copy size={15} />}
                     <span>{copiedTurnId === turn.id ? t('copiedResponse') : t('copyResponse')}</span>
                   </button>
                 </div>
-                <FormattedAnswer
-                  text={turn.assistantText}
-                  streaming={streamingTurnId === turn.id}
-                />
+                <FormattedAnswer text={turn.assistantText} streaming={streamingTurnId === turn.id} />
               </article>
             )}
             {streamingTurnId === turn.id && !turn.assistantText && !turn.result && (
-              <article className="assistant-chat-bubble streaming-placeholder" role="status">
-                <span className="loading-dot" /><span className="loading-dot" /><span className="loading-dot" />
+              <article className="bot-msg bot-msg--status" role="status">
+                <span className="dots" aria-hidden="true"><i /><i /><i /></span>
                 <span>{t('loadingChat')}</span>
               </article>
             )}
+            {turn.notice && <NoticeCard notice={turn.notice} onRetry={() => pick('camera')} />}
             {turn.result && (
               <DiagnosisReportCard
                 result={turn.result}
@@ -376,39 +431,83 @@ export function DoctorPage() {
             {turn.cancelled && <p className="cancelled-note" role="status">{t('responseStopped')}</p>}
           </div>
         ))}
+
         {loading && streamingTurnId === null && (
-          <div className="loading-row" role="status">
-            <span className="loading-dot" /><span className="loading-dot" /><span className="loading-dot" />
-            <span>{t('loadingReport')}</span>
+          <div className="analyzing" role="status">
+            <span className="analyzing__ring" aria-hidden="true" />
+            <div><strong>{t('loadingReport')}</strong><p>{t('loadingReportHint')}</p></div>
           </div>
         )}
-        {error && <p className="chat-error" role="alert">{error}</p>}
+        {error && (
+          <div className="alert" role="alert">
+            <AlertTriangle size={20} aria-hidden="true" />
+            <p>{error}</p>
+            <button className="icon-btn" type="button" aria-label={t('dismiss')} onClick={() => setError('')}><X size={18} /></button>
+          </div>
+        )}
+        <div ref={endRef} className="doctor__end" aria-hidden="true" />
       </div>
 
-      <div className="composer-wrap">
-        {preview && (
-          <div className="composer-preview">
-            <img src={preview} alt="Selected leaf" />
-            <button className="icon-button" type="button" aria-label={t('remove')} onClick={() => { setPreview(''); setPreviewName(''); setSelectedFile(null) }}>
-              <Trash2 size={16} />
-            </button>
-          </div>
-        )}
-        <div className="composer">
-          <button className="attach-button" type="button" aria-label={t('attach')} disabled={loading} onClick={() => inputRef.current?.click()}><Plus size={20} /></button>
-          <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={loading} onChange={(event) => { selectFile(event.target.files?.[0]); event.target.value = '' }} />
-          <input className="chat-input" value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void send() }} placeholder={t('chatPlaceholder')} aria-label="Chat message" />
-          {loading ? (
-            <button className="stop-button" type="button" onClick={stopResponse} aria-label={t('stopGeneration')}>
-              <Square size={15} fill="currentColor" />
-              <span>{t('stopGeneration')}</span>
-            </button>
-          ) : (
-            <button className="send-button" type="button" onClick={() => void send()}><Send size={17} /><span>{t('send')}</span></button>
+      <div className="composer-dock">
+        <div className="doctor__column">
+          {preview && (
+            <div className="composer-preview">
+              <img src={preview} alt={t('selectedAlt')} />
+              <span>{t('readyToAnalyze')}</span>
+              <button className="icon-btn" type="button" aria-label={t('remove')} onClick={() => { setPreview(''); setPreviewName(''); setSelectedFile(null) }}>
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
           )}
+          <form className="composer" onSubmit={(event) => { event.preventDefault(); void send() }}>
+            <button className="icon-btn composer__attach" type="button" aria-label={t('attach')} disabled={loading} onClick={() => pick('gallery', false)}><ImagePlus size={22} aria-hidden="true" /></button>
+            <input className="composer__input" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={t('chatPlaceholder')} aria-label={t('chatPlaceholder')} enterKeyHint="send" />
+            {loading ? (
+              <button className="btn btn--danger composer__send" type="button" onClick={stopResponse} aria-label={t('stopGeneration')}>
+                <Square size={15} fill="currentColor" aria-hidden="true" /><span>{t('stopGeneration')}</span>
+              </button>
+            ) : (
+              <button className="btn composer__send" type="submit" aria-label={t('send')}><Send size={18} className="send-icon" aria-hidden="true" /><span>{t('send')}</span></button>
+            )}
+          </form>
         </div>
       </div>
     </div>
+  )
+}
+
+type Notice = NonNullable<ChatTurn['notice']>
+
+function NoticeCard({ notice, onRetry }: { notice: Notice; onRetry: () => void }) {
+  const { t } = useTranslation()
+  const low = notice.kind === 'low_confidence'
+  return (
+    <article className={`notice ${low ? 'notice--low' : 'notice--bad'}`} role="status">
+      <div className="notice__head">
+        <span className={`icon-badge ${low ? 'icon-badge--warning' : 'icon-badge--danger'}`}>
+          {low ? <HelpCircle size={24} aria-hidden="true" /> : <ImageOff size={24} aria-hidden="true" />}
+        </span>
+        <div>
+          {low && <span className="pill pill--warning">{t('lowConfidence')}</span>}
+          <h2>{low ? t('lowConfidenceTitle') : t('notPlantTitle')}</h2>
+        </div>
+      </div>
+      {low && notice.guesses && notice.guesses.length > 0 && (
+        <ol className="guesses">
+          {notice.guesses.map((guess, index) => (
+            <li key={`${guess.plant}-${guess.condition}-${index}`}>
+              <span className="guesses__rank">{index + 1}</span>
+              <div className="guesses__body">
+                <div className="guesses__label"><span>{guess.plant}: {guess.condition}</span><strong>{guess.confidence}%</strong></div>
+                <div className="meter meter--muted" aria-hidden="true"><span style={{ width: `${guess.confidence}%` }} /></div>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      <p className="notice__text">{low ? t('lowConfidenceBody') : t('notPlantBody')}</p>
+      <button className="btn btn--secondary" type="button" onClick={onRetry}><RotateCcw size={18} aria-hidden="true" />{t('tryAnother')}</button>
+    </article>
   )
 }
 
@@ -423,95 +522,79 @@ function DiagnosisReportCard({
   copied: boolean
   onCopy: (text: string) => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const ar = i18n.language === 'ar'
+  const entry = diseases.find((item) => item.plant === result.plant && item.nameAr === result.condition)
+  const plant = entry ? (ar ? entry.plant : entry.plantEn) : result.plant
+  const condition = entry ? (ar ? entry.nameAr : entry.nameEn) : result.condition
   const statusClass = result.status === 'healthy' ? 'healthy' : 'diseased'
   const copiedText = [
-    `${t('plantExpected')} ${result.plant}`,
-    result.condition,
+    `${t('plantExpected')} ${plant}`,
+    condition,
     `${t('modelScore')}: ${result.confidence}%`,
     result.explanation,
   ].filter(Boolean).join('\n\n')
   return (
-    <article className="assistant-report">
-      <div className="report-top">
-        <div className="report-status">
-          <span className={`status-pill ${statusClass}`}>{result.status === 'healthy' ? t('healthy') : t('diseased')}</span>
-          {result.isMock && <small>{t('mockLabel')}</small>}
-        </div>
-        <div className="report-actions">
-          <span className="report-kind"><Sparkles size={15} aria-hidden="true" />{t('imageAnalysis')}</span>
-          <button
-            className="copy-response"
-            type="button"
-            disabled={isStreaming}
-            onClick={() => onCopy(copiedText)}
-            aria-label={t('copyResponse')}
-          >
+    <article className="report">
+      <header className="report__top">
+        <span className="report__kind"><ScanLine size={16} aria-hidden="true" />{t('imageAnalysis')}</span>
+        <div className="report__tools">
+          {result.isMock && <span className="pill pill--neutral">{t('mockLabel')}</span>}
+          <button className="copy-btn" type="button" disabled={isStreaming} onClick={() => onCopy(copiedText)} aria-label={t('copyResponse')}>
             {copied ? <Check size={15} /> : <Copy size={15} />}
             <span>{copied ? t('copiedResponse') : t('copyResponse')}</span>
           </button>
         </div>
+      </header>
+
+      <div className="report__title">
+        <span className={`pill pill--${statusClass}`}>{result.status === 'healthy' ? t('healthy') : t('diseased')}</span>
+        <p>{t('plantExpected')} <strong>{plant}</strong></p>
+        <h2>{condition}</h2>
       </div>
 
-      <div className="diagnosis-heading">
-        <p className="plant-label">{t('plantExpected')} <strong>{result.plant}</strong></p>
-        <h2>{result.condition}</h2>
-      </div>
-
-      <section className={`score-panel ${statusClass}`}>
-        <div className="confidence-label">
-          <div>
-            <span>{t('modelScore')}</span>
-          </div>
-          <strong>{result.confidence}%</strong>
-        </div>
-        <div
-          className={`confidence-track ${statusClass}`}
-          role="meter"
-          aria-label={t('modelScore')}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={result.confidence}
-          aria-valuetext={`${result.confidence}%`}
-        >
+      <section className="score" aria-label={t('modelScore')}>
+        <div className="score__row"><span>{t('modelScore')}</span><strong>{result.confidence}%</strong></div>
+        <div className="meter" role="meter" aria-label={t('modelScore')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={result.confidence} aria-valuetext={`${result.confidence}%`}>
           <span style={{ width: `${result.confidence}%` }} />
         </div>
+        <p className="score__note">{t('scoreNote')}</p>
       </section>
 
       {(result.explanation || isStreaming) && (
-        <section className="interpretation-panel" aria-busy={isStreaming}>
-          <div className="interpretation-heading">
-            <span className="interpretation-icon"><Sparkles size={17} aria-hidden="true" /></span>
+        <section className="reading" aria-busy={isStreaming}>
+          <div className="reading__head">
+            <span className="icon-badge"><Sparkles size={18} aria-hidden="true" /></span>
             <h3>{t('interpretationTitle')}</h3>
           </div>
           {result.explanation ? (
             <FormattedAnswer text={result.explanation} streaming={isStreaming} />
           ) : (
-            <div className="streaming-placeholder" role="status">
-              <span className="loading-dot" /><span className="loading-dot" /><span className="loading-dot" />
-              <span>{t('loadingExplanation')}</span>
+            <div className="skeleton-lines" role="status" aria-label={t('loadingExplanation')}>
+              <span className="skeleton" /><span className="skeleton" /><span className="skeleton" />
+              <p>{t('loadingExplanation')}</p>
             </div>
           )}
         </section>
       )}
 
       {result.alternatives.length > 0 && (
-        <section className="alternatives">
-          <div className="alternatives-heading">
-            <h3>{t('alternatives')}</h3>
-            <span>{t('alternativesHint')}</span>
-          </div>
+        <section className="alts">
+          <div className="alts__head"><h3>{t('alternatives')}</h3><span>{t('alternativesHint')}</span></div>
           {result.alternatives.map((item, index) => (
-            <div className="alternative-row" key={`${item.name}-${index}`}>
-              <div className="alternative-label"><span>{item.name}</span><strong>{item.confidence}%</strong></div>
-              <div className="alternative-track" aria-hidden="true">
-                <span style={{ width: `${item.confidence}%` }} />
-              </div>
+            <div className="alts__row" key={`${item.name}-${index}`}>
+              <div><span>{item.name}</span><strong>{item.confidence}%</strong></div>
+              <div className="meter meter--muted" aria-hidden="true"><span style={{ width: `${item.confidence}%` }} /></div>
             </div>
           ))}
         </section>
       )}
 
+      {entry && (
+        <Link className="report__link" to={`/encyclopedia/${entry.slug}`}>
+          <BookOpen size={18} aria-hidden="true" />{t('viewInLibrary')}<DirArrow size={16} />
+        </Link>
+      )}
     </article>
   )
 }
