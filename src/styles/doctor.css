@@ -147,3 +147,13 @@ html[dir="rtl"] .send-icon { transform: scaleX(-1); }
   .doctor-empty h1 { font-size: var(--text-3xl); }
 }
 @media (max-height: 760px) { .doctor-empty > p { display: none; } .dropzone__hint { display: none; } .prompts p { display: none; } .prompts { border-top: 0; padding-top: 0; } }
+
+/* Reply to analysis */
+.reply-btn { justify-self: start; }
+.reply-btn.is-active { background: var(--forest-100); border-color: var(--forest-500); color: var(--forest-800); }
+.user-msg__quote { display: flex; align-items: center; gap: 6px; margin-bottom: var(--s-2); padding: 6px 10px; border-radius: var(--r-md); background: rgba(255,255,255,.14); border-inline-start: 3px solid var(--lime-400, #c4e46a); font-size: var(--text-xs); }
+.composer-reply { display: flex; align-items: center; gap: var(--s-3); margin-bottom: var(--s-2); padding: 6px 8px; padding-inline-start: var(--s-3); border-radius: var(--r-lg); background: var(--forest-50); border: 1px solid var(--forest-200); border-inline-start: 4px solid var(--forest-600); color: var(--forest-700); }
+.composer-reply > div { flex: 1; min-width: 0; display: grid; }
+.composer-reply small { font-size: var(--text-xs); color: var(--text-muted); }
+.composer-reply strong { font-family: var(--font-display); font-size: var(--text-sm); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-reply .icon-btn { width: 36px; height: 36px; border-radius: 10px; }

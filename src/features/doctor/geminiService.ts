@@ -93,6 +93,16 @@ export async function askBotanicalChat(
       condition: string
       confidence: number
     }
+    analysis?: {
+      kind: 'diagnosis' | 'low_confidence' | 'not_plant'
+      plant?: string
+      condition?: string
+      confidence?: number
+      alternatives?: Array<{ name: string; confidence: number }>
+      guesses?: Array<{ plant: string; condition: string; confidence: number }>
+      explanation?: string
+      userReplied?: boolean
+    }
   },
   onChunk: GeminiChunkHandler,
   signal?: AbortSignal,

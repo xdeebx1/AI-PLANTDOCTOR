@@ -162,3 +162,33 @@ describe('Gemini request construction', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('analysis context', () => {
+  it('puts a low-confidence analysis in the prompt with a no-treatment rule', async () => {
+    let sent = ''
+    const fakeFetch = (async (_url: string, init: { body: string }) => {
+      sent = init.body
+      return new Response('data: {"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}\n\n', { status: 200 })
+    }) as unknown as typeof fetch
+    await streamGeminiAnswer({
+      mode: 'chat', language: 'en', message: 'what is it?', history: [],
+      analysis: { kind: 'low_confidence', guesses: [{ plant: 'Tomato', condition: 'Early blight', confidence: 31 }], userReplied: true },
+    }, 'key', () => {}, fakeFetch)
+    expect(sent).toContain('LOW confidence')
+    expect(sent).toContain('Early blight')
+    expect(sent).toContain('DO NOT give a treatment plan')
+  })
+  it('includes the earlier explanation for a diagnosis', async () => {
+    let sent = ''
+    const fakeFetch = (async (_url: string, init: { body: string }) => {
+      sent = init.body
+      return new Response('data: {"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}\n\n', { status: 200 })
+    }) as unknown as typeof fetch
+    await streamGeminiAnswer({
+      mode: 'chat', language: 'ar', message: 'ازاي اعالجه؟', history: [],
+      analysis: { kind: 'diagnosis', plant: 'Apple', condition: 'Scab', confidence: 95, alternatives: [], explanation: 'EARLIER-TEXT' },
+    }, 'key', () => {}, fakeFetch)
+    expect(sent).toContain('EARLIER-TEXT')
+    expect(sent).toContain('Scab')
+  })
+})

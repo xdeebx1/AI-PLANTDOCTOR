@@ -8,6 +8,18 @@ export interface GeminiRequest {
   message?: string
   history?: Array<{ role: 'user' | 'assistant'; content: string }>
   context?: { plant: string; condition: string; confidence: number }
+  analysis?: AnalysisContext
+}
+
+export interface AnalysisContext {
+  kind: 'diagnosis' | 'low_confidence' | 'not_plant'
+  plant?: string
+  condition?: string
+  confidence?: number
+  alternatives?: Array<{ name: string; confidence: number }>
+  guesses?: Array<{ plant: string; condition: string; confidence: number }>
+  explanation?: string
+  userReplied?: boolean
 }
 
 interface GeminiResponse {
@@ -21,7 +33,35 @@ const MODEL_NAMES = [
   'gemini-3-flash-preview',
 ]
 
+function clip(value: unknown, max: number) {
+  return typeof value === 'string' ? value.slice(0, max) : ''
+}
+
+function describeAnalysis(analysis: AnalysisContext) {
+  if (analysis.kind === 'not_plant') {
+    return 'The uploaded image was rejected: it does not look like a plant leaf. There is no diagnosis.'
+  }
+  if (analysis.kind === 'low_confidence') {
+    const guesses = (analysis.guesses ?? [])
+      .slice(0, 3)
+      .map((g, i) => `${i + 1}. ${clip(g.plant, 60)}: ${clip(g.condition, 80)} (${Number(g.confidence) || 0}%)`)
+      .join('; ')
+    return 'LOW-CONFIDENCE image result: the model could NOT identify the condition reliably. ' +
+      `Top guesses, none of them trustworthy: ${guesses || 'none'}.`
+  }
+  const alternatives = (analysis.alternatives ?? [])
+    .slice(0, 3)
+    .map((a) => `${clip(a.name, 80)}: ${Number(a.confidence) || 0}%`)
+    .join(', ')
+  const explanation = clip(analysis.explanation, 1800)
+  return `Diagnosis shown to the user: plant=${clip(analysis.plant, 60)}; condition=${clip(analysis.condition, 80)}; ` +
+    `model confidence for this complete class=${Number(analysis.confidence) || 0}%.` +
+    (alternatives ? ` Lower-ranked alternatives: ${alternatives}.` : '') +
+    (explanation ? `\nExplanation Dr. Nabta already gave the user:\n${explanation}` : '')
+}
+
 function getPlantContext(body: GeminiRequest) {
+  if (body.analysis) return describeAnalysis(body.analysis)
   if (body.context) {
     return `Top prediction: plant=${body.context.plant}; condition=${body.context.condition}; ` +
       `confidence for this complete class=${body.context.confidence}%`
@@ -60,7 +100,8 @@ function getRequestContents(body: GeminiRequest) {
 
   const recent = (body.history ?? [])
     .slice(-12)
-    .filter((message) => message.content.trim())
+    .filter((message) => typeof message.content === 'string' && message.content.trim())
+    .map((message) => ({ role: message.role, content: message.content.slice(0, 2500) }))
   // Gemini needs the conversation to start with a user turn and to alternate roles.
   const alternating: typeof recent = []
   for (const message of recent) {
@@ -107,12 +148,24 @@ function getSystemInstruction(body: GeminiRequest) {
     'Give the direct answer first, then organize practical steps with concise bullets or numbered lists when useful. Avoid filler and repeated generic disclaimers.',
     'Follow the latest user request exactly and stay on topic. Do not answer a different question or introduce yourself unless the user greets you.',
     'When the user names a plant, keep the answer about that exact species and never substitute another plant.',
-    'Use prior image-analysis context only when relevant; it must not override the plant or topic in the current message.',
+    'Use prior image-analysis context when the question relates to it; it must not override the plant or topic in the current message.',
     'For plant-care questions, give relevant, actionable steps and ask a focused follow-up only when needed.',
     'Distinguish general guidance from an image model prediction. Never claim certainty from a photo alone, but do not repeat the standard notices shown on the guidelines page.',
     'Do not prescribe regulated chemicals or guarantee treatment success. Recommend a qualified local agronomist for severe or uncertain cases.',
     language,
-    context ? `Latest plant model result for context only: ${context}.` : 'No plant image model result is available.',
+    body.analysis
+      ? [
+          `The user's photo analysis (this is the analysis the user is talking about, treat it as part of this conversation):\n${context}`,
+          body.analysis.userReplied
+            ? 'The user is replying directly to this analysis. Answer their message about it, consistent with what the analysis and your earlier explanation said. Do not contradict them without saying why.'
+            : 'Use this analysis when the question relates to it.',
+          body.analysis.kind === 'low_confidence'
+            ? 'This result is LOW confidence. Say clearly that you are not sure, discuss the top guesses and what would help tell them apart (better photo, symptoms to check), and DO NOT give a treatment plan or name a confirmed disease.'
+            : body.analysis.kind === 'not_plant'
+              ? 'The image was not a plant. Say so briefly and ask for a clear close photo of one leaf; do not invent a diagnosis.'
+              : 'You may refer to the diagnosis and give cautious care steps, noting it is a model prediction.',
+        ].join('\n')
+      : context ? `Latest plant model result for context only: ${context}.` : 'No plant image model result is available.',
   ].join('\n')
 }
 

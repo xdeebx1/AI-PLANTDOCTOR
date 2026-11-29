@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, BookOpen, Camera, Check, Copy, Crop, HelpCircle, ImageOff, ImagePlus, Leaf, RotateCcw, ScanLine, Send, Sparkles, Square, Stethoscope, Sun, Trash2, X } from 'lucide-react'
+import { AlertTriangle, BookOpen, Camera, Check, Copy, CornerUpLeft, Crop, HelpCircle, ImageOff, ImagePlus, Leaf, RotateCcw, ScanLine, Send, Sparkles, Square, Stethoscope, Sun, Trash2, X } from 'lucide-react'
 import { FormattedAnswer } from '../components/FormattedAnswer'
 import { DirArrow } from '../components/ui/DirArrow'
 import { diseases } from '../data/diseases'
@@ -19,10 +19,52 @@ interface ChatTurn {
   assistantText?: string
   notice?: { kind: 'not_plant' | 'low_confidence'; guesses?: Array<{ plant: string; condition: string; confidence: number }> }
   cancelled?: boolean
+  replyTo?: { id: number; label: string }
 }
 
 const STORAGE_KEY = 'nabta-chat-history-v3'
 const MAX_STORED_TURNS = 40
+
+type AnalysisPayload = NonNullable<Parameters<typeof askBotanicalChat>[0]['analysis']>
+
+function analysisOf(turn: ChatTurn): AnalysisPayload | undefined {
+  if (turn.result) {
+    return {
+      kind: 'diagnosis',
+      plant: turn.result.plant,
+      condition: turn.result.condition,
+      confidence: turn.result.confidence,
+      alternatives: turn.result.alternatives,
+      explanation: turn.result.explanation,
+    }
+  }
+  if (turn.notice?.kind === 'low_confidence') return { kind: 'low_confidence', guesses: turn.notice.guesses ?? [] }
+  if (turn.notice?.kind === 'not_plant') return { kind: 'not_plant' }
+  return undefined
+}
+
+function analysisLabel(turn: ChatTurn): string {
+  if (turn.result) return `${turn.result.condition} · ${turn.result.confidence}%`
+  if (turn.notice?.kind === 'low_confidence') return turn.notice.guesses?.[0] ? `${turn.notice.guesses[0].condition} (?)` : '?'
+  return '—'
+}
+
+function historyFromTurns(list: ChatTurn[]): BotanicalChatMessage[] {
+  return list.flatMap((item) => {
+    const messages: BotanicalChatMessage[] = [{ role: 'user', content: item.text }]
+    const analysis = analysisOf(item)
+    if (analysis) {
+      const summary = analysis.kind === 'diagnosis'
+        ? `[Image analysis] ${analysis.plant}: ${analysis.condition}, ${analysis.confidence}%.${analysis.explanation ? `\n${analysis.explanation}` : ''}`
+        : analysis.kind === 'low_confidence'
+          ? `[Image analysis, LOW confidence, not reliable] guesses: ${(analysis.guesses ?? []).map((g) => `${g.plant}: ${g.condition} (${g.confidence}%)`).join('; ')}`
+          : '[Image analysis] not a plant image'
+      messages.push({ role: 'assistant', content: summary })
+    }
+    if (item.assistantText) messages.push({ role: 'assistant', content: item.assistantText })
+    return messages
+  })
+}
 
 function restoreChatHistory(): ChatTurn[] {
   try {
@@ -61,6 +103,8 @@ export function DoctorPage() {
   const requestControllerRef = useRef<AbortController | null>(null)
   const activeTurnIdRef = useRef<number | null>(null)
   const [draft, setDraft] = useState('')
+  const [replyToId, setReplyToId] = useState<number | null>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
   const [preview, setPreview] = useState(() => sessionStorage.getItem('nabta-home-image') || '')
   const [previewName, setPreviewName] = useState(() => sessionStorage.getItem('nabta-home-name') || '')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
@@ -147,12 +191,19 @@ export function DoctorPage() {
       setError(t('noChatInput'))
       return
     }
-    const turn: ChatTurn = { id: Date.now(), text: text || t('doctorAttachedText'), image: preview || undefined }
+    const replyTarget = !preview && replyToId !== null ? turns.find((item) => item.id === replyToId) : undefined
+    const turn: ChatTurn = {
+      id: Date.now(),
+      text: text || t('doctorAttachedText'),
+      image: preview || undefined,
+      replyTo: replyTarget ? { id: replyTarget.id, label: analysisLabel(replyTarget) } : undefined,
+    }
     const controller = new AbortController()
     requestControllerRef.current = controller
     activeTurnIdRef.current = turn.id
     setTurns((current) => [...current, turn])
     setDraft('')
+    setReplyToId(null)
     setError('')
     setLoading(true)
 
@@ -160,29 +211,14 @@ export function DoctorPage() {
       setStreamingTurnId(turn.id)
       try {
         const language = document.documentElement.lang === 'ar' ? 'ar' : 'en'
-        const history: BotanicalChatMessage[] = turns.flatMap((item) => {
-          const messages: BotanicalChatMessage[] = [{ role: 'user', content: item.text }]
-          if (item.assistantText) messages.push({ role: 'assistant', content: item.assistantText })
-          if (item.result) {
-            messages.push({
-              role: 'assistant',
-              content: `${item.result.plant}: ${item.result.condition}, ${item.result.confidence}%`,
-            })
-          }
-          return messages
-        })
-        const lastResult = [...turns].reverse().find((item) => item.result)?.result
+        const history = historyFromTurns(turns)
+        const target = replyTarget ?? [...turns].reverse().find((item) => analysisOf(item))
+        const analysis = target ? analysisOf(target) : undefined
         const answer = await askBotanicalChat({
           message: text,
           language,
           history,
-          context: lastResult
-            ? {
-                plant: lastResult.plant,
-                condition: lastResult.condition,
-                confidence: lastResult.confidence,
-              }
-            : undefined,
+          analysis: analysis ? { ...analysis, userReplied: Boolean(replyTarget) } : undefined,
         }, (chunk) => {
           if (controller.signal.aborted) return
           setTurns((current) => current.map((item) =>
@@ -313,6 +349,13 @@ export function DoctorPage() {
 
   useEffect(() => () => { if (clearTimerRef.current) window.clearTimeout(clearTimerRef.current) }, [])
 
+  const startReply = (id: number) => {
+    setReplyToId(id)
+    window.setTimeout(() => inputRef.current?.focus(), 0)
+  }
+
+  const replyTurn = replyToId !== null ? turns.find((item) => item.id === replyToId) : undefined
+
   const clearChat = () => {
     if (!confirmClear) {
       setConfirmClear(true)
@@ -325,6 +368,7 @@ export function DoctorPage() {
     setLoading(false)
     setStreamingTurnId(null)
     setTurns([])
+    setReplyToId(null)
     setError('')
     setConfirmClear(false)
     localStorage.removeItem(STORAGE_KEY)
@@ -399,6 +443,7 @@ export function DoctorPage() {
         {turns.map((turn) => (
           <div className="turn" key={turn.id}>
             <article className="user-msg">
+              {turn.replyTo && <p className="user-msg__quote"><CornerUpLeft size={14} aria-hidden="true" />{turn.replyTo.label}</p>}
               {turn.image && <img src={turn.image} alt={t('uploadedAlt')} />}
               <p>{turn.text}</p>
             </article>
@@ -421,13 +466,15 @@ export function DoctorPage() {
                 <span>{t('loadingChat')}</span>
               </article>
             )}
-            {turn.notice && <NoticeCard notice={turn.notice} onRetry={() => pick('camera')} />}
+            {turn.notice && <NoticeCard notice={turn.notice} onRetry={() => pick('camera')} onReply={turn.notice.kind === 'low_confidence' ? () => startReply(turn.id) : undefined} replying={replyToId === turn.id} />}
             {turn.result && (
               <DiagnosisReportCard
                 result={turn.result}
                 isStreaming={streamingTurnId === turn.id}
                 copied={copiedTurnId === turn.id}
                 onCopy={(text) => void copyResponse(turn.id, text)}
+                onReply={() => startReply(turn.id)}
+                replying={replyToId === turn.id}
               />
             )}
             {turn.cancelled && <p className="cancelled-note" role="status">{t('responseStopped')}</p>}
@@ -453,6 +500,13 @@ export function DoctorPage() {
 
       <div className="composer-dock">
         <div className="doctor__column">
+          {replyTurn && !preview && (
+            <div className="composer-reply">
+              <CornerUpLeft size={16} aria-hidden="true" />
+              <div><small>{t('replyingTo')}</small><strong>{analysisLabel(replyTurn)}</strong></div>
+              <button className="icon-btn" type="button" aria-label={t('remove')} onClick={() => setReplyToId(null)}><X size={16} aria-hidden="true" /></button>
+            </div>
+          )}
           {preview && (
             <div className="composer-preview">
               <img src={preview} alt={t('selectedAlt')} />
@@ -464,7 +518,7 @@ export function DoctorPage() {
           )}
           <form className="composer" onSubmit={(event) => { event.preventDefault(); void send() }}>
             <button className="icon-btn composer__attach" type="button" aria-label={t('attach')} disabled={loading} onClick={() => pick('gallery', false)}><ImagePlus size={22} aria-hidden="true" /></button>
-            <input className="composer__input" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={t('chatPlaceholder')} aria-label={t('chatPlaceholder')} enterKeyHint="send" />
+            <input ref={inputRef} className="composer__input" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={replyTurn && !preview ? t('replyPlaceholder') : t('chatPlaceholder')} aria-label={t('chatPlaceholder')} enterKeyHint="send" />
             {loading ? (
               <button className="btn btn--danger composer__send" type="button" onClick={stopResponse} aria-label={t('stopGeneration')}>
                 <Square size={15} fill="currentColor" aria-hidden="true" /><span>{t('stopGeneration')}</span>
@@ -481,7 +535,7 @@ export function DoctorPage() {
 
 type Notice = NonNullable<ChatTurn['notice']>
 
-function NoticeCard({ notice, onRetry }: { notice: Notice; onRetry: () => void }) {
+function NoticeCard({ notice, onRetry, onReply, replying }: { notice: Notice; onRetry: () => void; onReply?: () => void; replying?: boolean }) {
   const { t } = useTranslation()
   const low = notice.kind === 'low_confidence'
   return (
@@ -510,6 +564,7 @@ function NoticeCard({ notice, onRetry }: { notice: Notice; onRetry: () => void }
       )}
       <p className="notice__text">{low ? t('lowConfidenceBody') : t('notPlantBody')}</p>
       <button className="btn btn--secondary" type="button" onClick={onRetry}><RotateCcw size={18} aria-hidden="true" />{t('tryAnother')}</button>
+      {onReply && <button className={`btn btn--ghost reply-btn ${replying ? 'is-active' : ''}`} type="button" onClick={onReply}><CornerUpLeft size={18} aria-hidden="true" />{t('replyToAnalysis')}</button>}
     </article>
   )
 }
@@ -519,11 +574,15 @@ function DiagnosisReportCard({
   isStreaming,
   copied,
   onCopy,
+  onReply,
+  replying,
 }: {
   result: DiagnosisResult
   isStreaming: boolean
   copied: boolean
   onCopy: (text: string) => void
+  onReply: () => void
+  replying: boolean
 }) {
   const { t, i18n } = useTranslation()
   const ar = i18n.language === 'ar'
@@ -592,6 +651,10 @@ function DiagnosisReportCard({
           ))}
         </section>
       )}
+
+      <button className={`btn btn--secondary reply-btn ${replying ? 'is-active' : ''}`} type="button" disabled={isStreaming} onClick={onReply}>
+        <CornerUpLeft size={18} aria-hidden="true" />{t('replyToAnalysis')}
+      </button>
 
       {entry && (
         <Link className="report__link" to={`/encyclopedia/${entry.slug}`}>
