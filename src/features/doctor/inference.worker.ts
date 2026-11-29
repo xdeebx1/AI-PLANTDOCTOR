@@ -1,30 +1,26 @@
 /// <reference lib="webworker" />
 import * as ort from 'onnxruntime-web/wasm'
+import { MODEL_SPECS } from './modelSpecs'
 
 // All ONNX work happens here so the page (and the keyboard) never freezes.
+// Models load one after another in MODEL_SPECS order so they never compete for memory.
 // Model bytes are cached in Cache Storage under a version key, so later visits skip the download.
 
 type State = 'idle' | 'loading' | 'ready' | 'failed' | 'skipped'
 
-interface InitMessage { type: 'init'; smallUrl: string; largeUrl: string | null; version: string }
-interface RunMessage { type: 'run'; id: number; small: Float32Array; large: Float32Array | null }
+interface InitMessage { type: 'init'; version: string; skip: string[] }
+interface RunMessage { type: 'run'; id: number; inputs: Record<string, Float32Array> }
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope
-const RUN_TIMEOUT_MS = 15000
-const SIZE_SMALL = 224
-const SIZE_LARGE = 256
+const OPTIONAL_RUN_TIMEOUT_MS = 15000
 
-let small: ort.InferenceSession | null = null
-let large: ort.InferenceSession | null = null
-let smallState: State = 'idle'
-let largeState: State = 'idle'
-let smallProgress = 0
-let largeProgress = 0
-let smallReady: Promise<void> = Promise.resolve()
-let largeReady: Promise<void> = Promise.resolve()
+const sessions = new Map<string, ort.InferenceSession>()
+const states: Record<string, { state: State; progress: number }> = {}
+for (const spec of MODEL_SPECS) states[spec.id] = { state: 'idle', progress: 0 }
+const ready = new Map<string, Promise<void>>()
 
 function post() {
-  ctx.postMessage({ type: 'status', small: smallState, large: largeState, smallProgress, largeProgress })
+  ctx.postMessage({ type: 'status', models: states })
 }
 
 async function fetchBytes(url: string, version: string, onProgress: (fraction: number) => void): Promise<ArrayBuffer> {
@@ -73,68 +69,71 @@ async function fetchBytes(url: string, version: string, onProgress: (fraction: n
   return bytes
 }
 
-async function init(message: InitMessage) {
+function init(message: InitMessage) {
   ort.env.wasm.wasmPaths = '/ort/'
   ort.env.wasm.numThreads = 1
-  smallState = 'loading'
-  post()
-  smallReady = (async () => {
-    try {
-      const bytes = await fetchBytes(message.smallUrl, message.version, (f) => { smallProgress = f; post() })
-      small = await ort.InferenceSession.create(new Uint8Array(bytes), { executionProviders: ['wasm'] })
-      smallState = 'ready'
-    } catch {
-      smallState = 'failed'
+  let previous: Promise<void> = Promise.resolve()
+  for (const spec of MODEL_SPECS) {
+    if (!spec.required && message.skip.includes(spec.id)) {
+      states[spec.id].state = 'skipped'
+      ready.set(spec.id, Promise.resolve())
+      continue
     }
-    post()
-  })()
-  if (!message.largeUrl) {
-    largeState = 'skipped'
-    post()
-    return
+    const after = previous
+    const task = (async () => {
+      await after
+      states[spec.id].state = 'loading'
+      post()
+      try {
+        const bytes = await fetchBytes(spec.url, message.version, (f) => { states[spec.id].progress = f; post() })
+        sessions.set(spec.id, await ort.InferenceSession.create(new Uint8Array(bytes), { executionProviders: ['wasm'] }))
+        states[spec.id].state = 'ready'
+      } catch {
+        states[spec.id].state = 'failed'
+      }
+      post()
+    })()
+    ready.set(spec.id, task)
+    previous = task
   }
-  // The big model starts after the small one is ready, so the two never compete for memory.
-  largeReady = (async () => {
-    await smallReady
-    largeState = 'loading'
-    post()
-    try {
-      const bytes = await fetchBytes(message.largeUrl as string, message.version, (f) => { largeProgress = f; post() })
-      large = await ort.InferenceSession.create(new Uint8Array(bytes), { executionProviders: ['wasm'] })
-      largeState = 'ready'
-    } catch {
-      largeState = 'failed'
-    }
-    post()
-  })()
+  post()
 }
 
 async function run(message: RunMessage) {
   try {
-    await smallReady
-    if (!small) throw new Error('small model unavailable')
-    const smallOut = await small.run({ x: new ort.Tensor('float32', message.small, [1, 3, SIZE_SMALL, SIZE_SMALL]) })
-    const features = new Float32Array(smallOut.f.data as Float32Array)
-    let logits: Float32Array | null = null
-    if (message.large) {
-      await largeReady
-      if (large) {
-        try {
-          const out = await Promise.race([
-            large.run({ input: new ort.Tensor('float32', message.large, [1, 3, SIZE_LARGE, SIZE_LARGE]) }),
-            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), RUN_TIMEOUT_MS)),
-          ])
-          logits = new Float32Array(out.logits.data as Float32Array)
-        } catch { logits = null }
+    const outputs: Record<string, Float32Array | null> = {}
+    for (const spec of MODEL_SPECS) {
+      const data = message.inputs[spec.id]
+      if (!data) { outputs[spec.id] = null; continue }
+      await ready.get(spec.id)
+      const session = sessions.get(spec.id)
+      if (!session) {
+        if (spec.required) throw new Error(`${spec.id} model unavailable`)
+        outputs[spec.id] = null
+        continue
+      }
+      try {
+        const feeds = { [spec.input]: new ort.Tensor('float32', data, [1, 3, spec.size, spec.size]) }
+        const out = spec.required
+          ? await session.run(feeds)
+          : await Promise.race([
+              session.run(feeds),
+              new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), OPTIONAL_RUN_TIMEOUT_MS)),
+            ])
+        outputs[spec.id] = new Float32Array(out[spec.output].data as Float32Array)
+      } catch (error) {
+        if (spec.required) throw error
+        outputs[spec.id] = null
       }
     }
-    ctx.postMessage({ type: 'result', id: message.id, features, logits }, logits ? [features.buffer, logits.buffer] : [features.buffer])
+    const transfer = Object.values(outputs).filter((v): v is Float32Array => v !== null).map((v) => v.buffer)
+    ctx.postMessage({ type: 'result', id: message.id, outputs }, transfer)
   } catch (error) {
     ctx.postMessage({ type: 'error', id: message.id, message: error instanceof Error ? error.message : 'inference failed' })
   }
 }
 
 ctx.onmessage = (event: MessageEvent<InitMessage | RunMessage>) => {
-  if (event.data.type === 'init') void init(event.data)
+  if (event.data.type === 'init') init(event.data)
   else if (event.data.type === 'run') void run(event.data)
 }

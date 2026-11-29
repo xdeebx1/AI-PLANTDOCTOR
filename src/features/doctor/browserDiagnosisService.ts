@@ -76,11 +76,14 @@ function softmax(values: ArrayLike<number>) {
 }
 
 export async function getBrowserDiagnosis(file: File, signal?: AbortSignal): Promise<DiagnosisResult> {
-  const [head, engine] = await Promise.all([waitWithAbort(loadHead(), signal), whenModelsReady(signal)])
-  const smallInput = await imageToInput(file)
-  const largeInput = engine === 'ensemble' ? await toLargeInput(file).catch(() => null) : null
-  const output = await runInference(smallInput, largeInput, signal)
-  const features = output.features
+  const [head, { extras }] = await Promise.all([waitWithAbort(loadHead(), signal), whenModelsReady(signal)])
+  const inputs: Record<string, Float32Array> = { small: await imageToInput(file) }
+  if (extras.includes('large')) {
+    const largeInput = await toLargeInput(file).catch(() => null)
+    if (largeInput) inputs.large = largeInput
+  }
+  const outputs = await runInference(inputs, signal)
+  const features = outputs.small as Float32Array
 
   const standardized = Array.from(features, (value, i) => (value - head.mean[i]) / head.std[i])
   const logits = head.W.map((row, k) => {
@@ -89,7 +92,7 @@ export async function getBrowserDiagnosis(file: File, signal?: AbortSignal): Pro
     return sum / head.temperature
   })
   const smallProbabilities = softmax(logits)
-  const blended = engine === 'ensemble' ? blendProbabilities(smallProbabilities, output.logits) : null
+  const blended = blendProbabilities(smallProbabilities, outputs.large ?? null)
   const usedEngine: 'ensemble' | 'small_only' = blended ? 'ensemble' : 'small_only'
   noteEngine(usedEngine)
   const probabilities = blended ?? smallProbabilities

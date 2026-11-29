@@ -5,7 +5,7 @@ import { AlertTriangle, BookOpen, Camera, Check, Copy, CornerUpLeft, Crop, HelpC
 import { FormattedAnswer } from '../components/FormattedAnswer'
 import { DirArrow } from '../components/ui/DirArrow'
 import { diseases } from '../data/diseases'
-import { getModelStatus, startModelPreload, subscribeModelStatus } from '../features/doctor/modelHost'
+import { getModelStatus, modelsPreparing, modelsProgress, startModelPreload, subscribeModelStatus } from '../features/doctor/modelHost'
 import { diagnosisService } from '../features/doctor/diagnosisService'
 import { askBotanicalChat, explainDiagnosis } from '../features/doctor/geminiService'
 import { removeStandardDiagnosisNotice } from '../features/doctor/responseText'
@@ -108,10 +108,8 @@ export function DoctorPage() {
   const [replyToId, setReplyToId] = useState<number | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const models = useSyncExternalStore(subscribeModelStatus, getModelStatus)
-  const modelsPreparing = models.small === 'loading' || models.small === 'idle' || models.large === 'idle' || models.large === 'loading'
-  const prepProgress = Math.round(
-    ((models.smallProgress * 24 + (models.large === 'skipped' || models.large === 'failed' ? 54 : models.largeProgress * 54)) / 78) * 100,
-  )
+  const preparing = modelsPreparing(models)
+  const prepProgress = modelsProgress(models)
 
   useEffect(() => {
     const idle = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback
@@ -500,7 +498,7 @@ export function DoctorPage() {
         {loading && streamingTurnId === null && (
           <div className="analyzing" role="status">
             <span className="analyzing__ring" aria-hidden="true" />
-            {modelsPreparing ? (
+            {preparing ? (
               <div className="analyzing__body">
                 <strong>{t('prepTitle')}</strong>
                 <p>{t('prepHint')}</p>

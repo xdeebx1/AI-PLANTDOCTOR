@@ -3,27 +3,29 @@
 
 export type ModelState = 'idle' | 'loading' | 'ready' | 'failed' | 'skipped'
 export interface ModelStatus {
-  small: ModelState
-  large: ModelState
-  smallProgress: number
-  largeProgress: number
+  models: Record<string, { state: ModelState; progress: number }>
 }
 export type Engine = 'ensemble' | 'small_only'
 
+import { MODEL_SPECS } from './modelSpecs'
+
 declare const __MODEL_VERSION__: string
 
-const SMALL_URL = '/model/backbone.int8.onnx'
-const LARGE_URL = '/model/plant_effv2m.wq8.onnx'
-// Longest the first diagnosis waits for the big model before it answers with the small one alone.
-const LARGE_WAIT_CAP_MS = 60000
+const REQUIRED = MODEL_SPECS.filter((spec) => spec.required).map((spec) => spec.id)
+const OPTIONAL = MODEL_SPECS.filter((spec) => !spec.required).map((spec) => spec.id)
+const stateOf = (s: ModelStatus, id: string): ModelState => s.models[id]?.state ?? 'idle'
+const withAll = (state: ModelState): ModelStatus => ({ models: Object.fromEntries(MODEL_SPECS.map((spec) => [spec.id, { state, progress: 0 }])) })
+// Longest the first diagnosis waits for the optional models before it answers with the small one alone.
+const OPTIONAL_WAIT_CAP_MS = 60000
 const GUARD_KEY = 'nabta.plantModel.loading'
 
 let worker: Worker | null = null
-let status: ModelStatus = { small: 'idle', large: 'idle', smallProgress: 0, largeProgress: 0 }
+let status: ModelStatus = withAll('idle')
 let lastEngine: Engine | 'none' = 'none'
+export type ModelOutputs = Record<string, Float32Array | null>
 const listeners = new Set<() => void>()
 let nextId = 1
-const pending = new Map<number, { resolve: (value: { features: Float32Array; logits: Float32Array | null }) => void; reject: (error: Error) => void }>()
+const pending = new Map<number, { resolve: (value: ModelOutputs) => void; reject: (error: Error) => void }>()
 
 function guardTripped() {
   try { return window.localStorage.getItem(GUARD_KEY) === '1' } catch { return false }
@@ -52,12 +54,12 @@ function renderBadge() {
     badge.style.cssText = 'position:fixed;left:8px;top:76px;z-index:99999;background:#111;color:#fff;font:11px/1.4 monospace;padding:4px 8px;border-radius:6px;opacity:.85;pointer-events:none;direction:ltr'
     document.body.appendChild(badge)
   }
-  badge.textContent = `worker | small: ${status.small} | large: ${status.large} | last run: ${lastEngine}`
+  badge.textContent = `worker | ${MODEL_SPECS.map((spec) => `${spec.id}: ${stateOf(status, spec.id)}`).join(' | ')} | last run: ${lastEngine}`
 }
 
 function emit(next: ModelStatus) {
   status = next
-  if (status.large === 'ready' || status.large === 'failed') setGuard(false)
+  if (OPTIONAL.every((id) => ['ready', 'failed', 'skipped'].includes(stateOf(status, id)))) setGuard(false)
   renderBadge()
   listeners.forEach((listener) => listener())
 }
@@ -70,19 +72,19 @@ export function subscribeModelStatus(listener: () => void) {
 
 export function startModelPreload() {
   if (worker || typeof Worker === 'undefined') return
-  const skipLarge = guardTripped()
+  const skipOptional = guardTripped()
   try {
     worker = new Worker(new URL('./inference.worker.ts', import.meta.url), { type: 'module' })
   } catch {
-    emit({ ...status, small: 'failed', large: 'failed' })
+    emit(withAll('failed'))
     return
   }
   worker.onmessage = (event: MessageEvent) => {
     const data = event.data
     if (data.type === 'status') {
-      emit({ small: data.small, large: data.large, smallProgress: data.smallProgress, largeProgress: data.largeProgress })
+      emit({ models: data.models })
     } else if (data.type === 'result') {
-      pending.get(data.id)?.resolve({ features: data.features, logits: data.logits })
+      pending.get(data.id)?.resolve(data.outputs)
       pending.delete(data.id)
     } else if (data.type === 'error') {
       pending.get(data.id)?.reject(new Error(data.message))
@@ -92,11 +94,11 @@ export function startModelPreload() {
   worker.onerror = () => {
     pending.forEach((entry) => entry.reject(new Error('worker crashed')))
     pending.clear()
-    emit({ ...status, small: status.small === 'ready' ? 'ready' : 'failed', large: status.large === 'ready' ? 'ready' : 'failed' })
+    emit({ models: Object.fromEntries(MODEL_SPECS.map((spec) => [spec.id, { state: stateOf(status, spec.id) === 'ready' ? 'ready' : 'failed', progress: status.models[spec.id]?.progress ?? 0 }])) })
   }
-  if (!skipLarge) setGuard(true)
-  emit({ ...status, small: 'loading', large: skipLarge ? 'skipped' : 'idle' })
-  worker.postMessage({ type: 'init', smallUrl: SMALL_URL, largeUrl: skipLarge ? null : LARGE_URL, version: __MODEL_VERSION__ })
+  if (!skipOptional && OPTIONAL.length) setGuard(true)
+  emit({ models: Object.fromEntries(MODEL_SPECS.map((spec) => [spec.id, { state: !spec.required && skipOptional ? 'skipped' : spec.id === REQUIRED[0] ? 'loading' : 'idle', progress: 0 }])) })
+  worker.postMessage({ type: 'init', version: __MODEL_VERSION__, skip: skipOptional ? OPTIONAL : [] })
 }
 
 function waitFor(predicate: (s: ModelStatus) => boolean, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
@@ -113,18 +115,20 @@ function waitFor(predicate: (s: ModelStatus) => boolean, timeoutMs: number, sign
   })
 }
 
-/** Waits until both models are ready. Returns the engine that will answer. */
-export async function whenModelsReady(signal?: AbortSignal): Promise<Engine> {
+/** Waits until every model is ready. Returns the engine that will answer and which optional models are usable. */
+export async function whenModelsReady(signal?: AbortSignal): Promise<{ engine: Engine; extras: string[] }> {
   startModelPreload()
-  const smallOk = await waitFor((s) => s.small === 'ready' || s.small === 'failed', 120000, signal)
-  if (!smallOk || getModelStatus().small !== 'ready') throw new Error('MODEL_LOAD_FAILED')
-  if (getModelStatus().large === 'ready') return 'ensemble'
-  const largeSettled = await waitFor((s) => s.large === 'ready' || s.large === 'failed' || s.large === 'skipped', LARGE_WAIT_CAP_MS, signal)
-  return largeSettled && getModelStatus().large === 'ready' ? 'ensemble' : 'small_only'
+  const requiredDone = (s: ModelStatus) => REQUIRED.every((id) => ['ready', 'failed'].includes(stateOf(s, id)))
+  const requiredOk = await waitFor(requiredDone, 120000, signal)
+  if (!requiredOk || !REQUIRED.every((id) => stateOf(status, id) === 'ready')) throw new Error('MODEL_LOAD_FAILED')
+  const settled = (s: ModelStatus) => OPTIONAL.every((id) => ['ready', 'failed', 'skipped'].includes(stateOf(s, id)))
+  if (!settled(status)) await waitFor(settled, OPTIONAL_WAIT_CAP_MS, signal)
+  const extras = OPTIONAL.filter((id) => stateOf(status, id) === 'ready')
+  return { engine: extras.length === OPTIONAL.length ? 'ensemble' : 'small_only', extras }
 }
 
-export function runInference(small: Float32Array, large: Float32Array | null, signal?: AbortSignal) {
-  return new Promise<{ features: Float32Array; logits: Float32Array | null }>((resolve, reject) => {
+export function runInference(inputs: Record<string, Float32Array>, signal?: AbortSignal) {
+  return new Promise<ModelOutputs>((resolve, reject) => {
     if (!worker) return reject(new Error('worker not started'))
     if (signal?.aborted) return reject(new DOMException('Request stopped', 'AbortError'))
     const id = nextId++
@@ -134,12 +138,26 @@ export function runInference(small: Float32Array, large: Float32Array | null, si
       resolve: (value) => { signal?.removeEventListener('abort', onAbort); resolve(value) },
       reject: (error) => { signal?.removeEventListener('abort', onAbort); reject(error) },
     })
-    const transfer = [small.buffer, ...(large ? [large.buffer] : [])]
-    worker.postMessage({ type: 'run', id, small, large }, transfer)
+    worker.postMessage({ type: 'run', id, inputs }, Object.values(inputs).map((v) => v.buffer))
   })
 }
 
 export function noteEngine(engine: Engine) {
   lastEngine = engine
   renderBadge()
+}
+
+/** 0..100 download progress across all models, weighted by file size. */
+export function modelsProgress(s: ModelStatus) {
+  const total = MODEL_SPECS.reduce((sum, spec) => sum + spec.mb, 0)
+  const done = MODEL_SPECS.reduce((sum, spec) => {
+    const st = s.models[spec.id]
+    return sum + spec.mb * (st && (st.state === 'failed' || st.state === 'skipped') ? 1 : st?.progress ?? 0)
+  }, 0)
+  return Math.round((done / total) * 100)
+}
+
+/** True while any model is still idle or loading. */
+export function modelsPreparing(s: ModelStatus) {
+  return MODEL_SPECS.some((spec) => ['idle', 'loading'].includes(stateOf(s, spec.id)))
 }
