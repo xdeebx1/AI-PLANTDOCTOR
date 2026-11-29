@@ -43,7 +43,9 @@ const IMAGENET_STD = [0.229, 0.224, 0.225] as const
 const PLANTDOC_28_MAP = [0, 3, 2, 19, 18, 4, 6, 7, 9, 8, 17, 20, 21, 23, 24, 25, 27, 29, 32, 37, 28, 30, 36, 35, 31, 33, 14, 11] as const
 
 export const MODEL_SPECS: readonly ModelSpec[] = [
-  { id: 'small', url: '/model/backbone.int8.onnx', input: 'x', output: 'f', size: 224, mean: IMAGENET_MEAN, std: IMAGENET_STD, kind: 'features', weight: 0.5, mb: 24, memoryMB: 70, required: true },
+  // 'small' is the fine-tuned DINOv2-small (fp16 weights, 44 MB, same answers as the fp32 original) with head_ft.json.
+  // The earlier frozen int8 model (backbone.int8.onnx + head.json) stays in /model unchanged.
+  { id: 'small', url: '/model/dino_ft.fp16.onnx', input: 'x', output: 'f', size: 224, mean: IMAGENET_MEAN, std: IMAGENET_STD, kind: 'features', weight: 0.5, mb: 44, memoryMB: 130, required: true },
   { id: 'large', url: '/model/plant_effv2m.wq8.onnx', input: 'input', output: 'logits', size: 256, mean: IMAGENET_MEAN, std: IMAGENET_STD, kind: 'logits', weight: 0.5, temperature: 1, classMap: PLANTDOC_28_MAP, mb: 54, memoryMB: 140, required: false },
 ]
 

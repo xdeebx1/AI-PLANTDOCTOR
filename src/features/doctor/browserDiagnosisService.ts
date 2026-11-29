@@ -35,7 +35,7 @@ function waitWithAbort<T>(operation: Promise<T>, signal?: AbortSignal): Promise<
 let headPromise: Promise<Head> | null = null
 function loadHead() {
   if (!headPromise) {
-    headPromise = fetch('/model/head.json').then(async (response) => {
+    headPromise = fetch('/model/head_ft.json').then(async (response) => {
       if (!response.ok) throw new Error('تعذر تحميل نموذج نبتة.')
       return (await response.json()) as Head
     })

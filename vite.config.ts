@@ -82,7 +82,7 @@ export default defineConfig(({ mode }) => {
     define: {
       // Changes whenever a model file changes, so cached copies are replaced.
       __MODEL_VERSION__: JSON.stringify(
-        ['backbone.int8.onnx', 'plant_effv2m.wq8.onnx', 'head.json']
+        ['dino_ft.fp16.onnx', 'plant_effv2m.wq8.onnx', 'head_ft.json']
           .map((name) => { try { return statSync(`public/model/${name}`).size } catch { return 0 } })
           .join('-'),
       ),
