@@ -20,14 +20,35 @@ let session: ort.InferenceSession | null = null
 let loading: Promise<void> | null = null
 let failed = false
 
+// Crash guard: the flag is set before the big model loads and cleared once it has loaded.
+// If it is still set on the next visit, the tab died while loading (memory limit), so this
+// device skips the big model and keeps using the small one.
+const GUARD_KEY = 'nabta.plantModel.loading'
+function guardTripped() {
+  try { return window.localStorage.getItem(GUARD_KEY) === '1' } catch { return false }
+}
+function setGuard(on: boolean) {
+  try {
+    if (on) window.localStorage.setItem(GUARD_KEY, '1')
+    else window.localStorage.removeItem(GUARD_KEY)
+  } catch { /* storage unavailable: no guard, still safe */ }
+}
+
 export function prefetchPlantModel() {
   if (session || loading || failed) return
+  if (guardTripped()) {
+    failed = true
+    return
+  }
   loading = (async () => {
     try {
+      setGuard(true)
       ort.env.wasm.wasmPaths = '/ort/'
       ort.env.wasm.numThreads = 1
       session = await ort.InferenceSession.create(MODEL_URL, { executionProviders: ['wasm'] })
+      setGuard(false)
     } catch {
+      setGuard(false)
       failed = true
       session = null
     }

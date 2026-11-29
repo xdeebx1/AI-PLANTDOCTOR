@@ -23,3 +23,20 @@ Update (more PlantWild data, up to 300 field photos per class, 8,100 PlantWild p
 - PlantDoc field test: 55.5% top-1 (was 51.3%), answers 43%, right on 69% of those, 13.6% of all photos confident wrong.
 - PlantWild held-out: 71.8%. PlantVillage lab: 88.5%. Non-plant: 100% rejected.
 - A 512-unit MLP head was tried and was not better (PlantDoc 52.5%, more confident wrong answers).
+
+## Second pipeline member: EfficientNetV2-M (added on branch `ensemble`)
+
+- Model: `eymenslimani/plant-disease-detector` (MIT), EfficientNetV2-M trained on PlantDoc field photos, 28 classes. Exported to ONNX with int8 weights and fp32 compute (54.5 MB, `public/model/plant_effv2m.wq8.onnx`). The int8 copy gives the same top-1 as fp32 on 97.5% of PlantDoc test photos.
+- It loads lazily after the first diagnosis. Until it is ready the DINOv2 head answers alone. Any error or a run over 15 s falls back to the DINOv2 head. A localStorage crash flag skips it on devices where the tab died while loading it.
+- Blend: 0.5 * DINOv2 head + 0.5 * EfficientNet (mapped to the 38 site classes). Non-plant rejection stays with the DINOv2 head.
+- Measured on the 236 PlantDoc test photos never used in training (threshold 0.8):
+
+| | top-1 | answers | confident wrong |
+| --- | --- | --- | --- |
+| DINOv2 head alone (live) | 55.5% | 43% | 13.6% |
+| EfficientNetV2-M alone | 64.0% | 33% | 7.2% |
+| Blend 50/50 | 65.7% | 29% | 8.9% |
+| Blend 30/70 | 64.8% | 25% | 6.8% |
+
+- Not shown to help: per-plant linear heads on frozen DINOv2 features (no gain), a 38-class ViT-B from the Hub (49.6%, 24% confident wrong), LeafScan ConvNeXt-T (54.2%), extra grape (GVLiD) and apple (Plant Pathology 2021) photos on frozen features (no change on PlantDoc test).
+- Not reached: the 70% target. Honest best field number is about 65%. Open risk: about 213 MB of weights in memory once unpacked, which may exceed the iPhone Safari tab limit; this could not be tested on a real iPhone.
