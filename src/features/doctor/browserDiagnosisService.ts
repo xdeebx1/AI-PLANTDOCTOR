@@ -1,7 +1,7 @@
 import { diseases } from '../../data/diseases'
 import type { Alternative, DiagnosisResult } from './types'
 import { blendProbabilities, confidentThreshold, prepareInputs } from './pipeline'
-import { MODEL_SPECS } from './modelSpecs'
+import { MODEL_SPECS, NOT_PLANT_VOTE_THRESHOLD } from './modelSpecs'
 import { noteEngine, runInference, whenModelsReady, type Engine } from './modelHost'
 
 // Model: frozen DINOv2-small backbone (int8 ONNX, runs in the browser) + a small linear head
@@ -32,16 +32,50 @@ function waitWithAbort<T>(operation: Promise<T>, signal?: AbortSignal): Promise<
   })
 }
 
-let headPromise: Promise<Head> | null = null
-function loadHead() {
-  if (!headPromise) {
-    headPromise = fetch('/model/head_ft.json').then(async (response) => {
+const headPromises = new Map<string, Promise<Head>>()
+function loadHeadFrom(url: string) {
+  let promise = headPromises.get(url)
+  if (!promise) {
+    promise = fetch(url).then(async (response) => {
       if (!response.ok) throw new Error('تعذر تحميل نموذج نبتة.')
       return (await response.json()) as Head
     })
-    headPromise.catch(() => { headPromise = null })
+    promise.catch(() => { headPromises.delete(url) })
+    headPromises.set(url, promise)
   }
-  return headPromise
+  return promise
+}
+function loadHead() {
+  return loadHeadFrom('/model/head_ft.json')
+}
+
+function applyHead(head: Head, features: Float32Array) {
+  const standardized = Array.from(features, (value, i) => (value - head.mean[i]) / head.std[i])
+  return softmax(head.W.map((row, k) => {
+    let sum = head.b[k]
+    for (let i = 0; i < row.length; i += 1) sum += row[i] * standardized[i]
+    return sum / head.temperature
+  }))
+}
+
+/** Highest "not a plant" probability among the voting models that answered (null if none did). */
+async function notPlantVotes(outputs: Record<string, Float32Array | null>, notPlantIndex: number, classCount: number) {
+  const votes: number[] = []
+  for (const spec of MODEL_SPECS) {
+    const out = outputs[spec.id]
+    if (spec.role !== 'vote' || !out) continue
+    try {
+      if (spec.kind === 'features' && spec.headUrl) {
+        const voterHead = await loadHeadFrom(spec.headUrl)
+        const probs = applyHead(voterHead, out)
+        const index = voterHead.classes.indexOf('__not_plant__')
+        if (index >= 0) votes.push(probs[index])
+      } else if (spec.kind === 'logits' && out.length === classCount) {
+        votes.push(softmax(Array.from(out, (v) => v / (spec.temperature ?? 1)))[notPlantIndex])
+      }
+    } catch { /* a failed voter is simply left out */ }
+  }
+  return votes
 }
 
 function softmax(values: ArrayLike<number>) {
@@ -68,8 +102,10 @@ export async function getBrowserDiagnosis(file: File, signal?: AbortSignal): Pro
   const smallProbabilities = softmax(logits)
   const blend = blendProbabilities(smallProbabilities, outputs)
   const optionalTotal = MODEL_SPECS.filter((spec) => !spec.required).length
-  const modelsUsed = 1 + (blend?.used.length ?? 0)
-  const usedEngine: Engine = !blend ? 'small_only' : blend.used.length === optionalTotal ? 'ensemble' : 'partial'
+  const voteOutputs = MODEL_SPECS.filter((spec) => spec.role === 'vote' && outputs[spec.id]).length
+  const extrasUsed = (blend?.used.length ?? 0) + voteOutputs
+  const modelsUsed = 1 + extrasUsed
+  const usedEngine: Engine = extrasUsed === 0 ? 'small_only' : extrasUsed === optionalTotal ? 'ensemble' : 'partial'
   noteEngine(usedEngine)
   const probabilities = blend?.probabilities ?? smallProbabilities
   const ranked = probabilities
@@ -90,8 +126,10 @@ export async function getBrowserDiagnosis(file: File, signal?: AbortSignal): Pro
     modelsTotal: optionalTotal + 1,
   }
 
-  if (top.index === notPlantIndex) {
-    return { ...base, plant: '', condition: '', confidence: Math.round(top.confidence * 100), status: 'diseased', alternatives: [], verdict: 'not_plant' }
+  const votes = await notPlantVotes(outputs, notPlantIndex, probabilities.length)
+  const bestVote = Math.max(0, ...votes, smallProbabilities[notPlantIndex])
+  if (top.index === notPlantIndex || bestVote >= NOT_PLANT_VOTE_THRESHOLD) {
+    return { ...base, plant: '', condition: '', confidence: Math.round(Math.max(top.index === notPlantIndex ? top.confidence : 0, bestVote) * 100), status: 'diseased', alternatives: [], verdict: 'not_plant' }
   }
 
   const supported = ranked.filter((item) => item.index !== notPlantIndex && item.index !== otherPlantIndex)
@@ -106,7 +144,7 @@ export async function getBrowserDiagnosis(file: File, signal?: AbortSignal): Pro
     return d ? [{ plant: d.plant, condition: d.nameAr, confidence: Math.round(confidence * 100) }] : []
   })
   // Confident answer: the top class is a supported class and clears the threshold.
-  const confident = top.index === supported[0].index && top.confidence >= confidentThreshold(modelsUsed - 1, head.threshold)
+  const confident = top.index === supported[0].index && top.confidence >= confidentThreshold(blend?.used.length ?? 0, head.threshold)
 
   return {
     ...base,
