@@ -21,7 +21,9 @@ interface ChatTurn {
   notice?: { kind: 'not_plant' | 'low_confidence'; guesses?: Array<{ plant: string; condition: string; confidence: number }> }
   cancelled?: boolean
   replyTo?: { id: number; label: string }
-  engine?: 'ensemble' | 'small_only'
+  engine?: 'ensemble' | 'partial' | 'small_only'
+  modelsUsed?: number
+  modelsTotal?: number
 }
 
 const STORAGE_KEY = 'nabta-chat-history-v3'
@@ -277,7 +279,7 @@ export function DoctorPage() {
       if (!file || file.size === 0) throw new Error(t('unsupportedImage'))
       const result = await diagnosisService.diagnose(file, controller.signal)
       if (controller.signal.aborted) return
-      setTurns((current) => current.map((item) => (item.id === turn.id ? { ...item, engine: result.engine } : item)))
+      setTurns((current) => current.map((item) => (item.id === turn.id ? { ...item, engine: result.engine, modelsUsed: result.modelsUsed, modelsTotal: result.modelsTotal } : item)))
       if (result.verdict === 'not_plant' || result.verdict === 'low_confidence') {
         // Never present a weak guess as a diagnosis and never ask Gemini for a treatment plan for it.
         const notice: ChatTurn['notice'] = result.verdict === 'not_plant'
@@ -490,7 +492,7 @@ export function DoctorPage() {
                 replying={replyToId === turn.id}
               />
             )}
-            {turn.engine === 'small_only' && (turn.result || turn.notice) && <p className="engine-note" role="note"><Info size={14} aria-hidden="true" />{t('engineNote')}</p>}
+            {(turn.engine === 'small_only' || turn.engine === 'partial') && (turn.result || turn.notice) && <p className="engine-note" role="note"><Info size={14} aria-hidden="true" />{turn.engine === 'partial' ? `${t('engineNotePartial')} (${turn.modelsUsed}/${turn.modelsTotal})` : t('engineNote')}</p>}
             {turn.cancelled && <p className="cancelled-note" role="status">{t('responseStopped')}</p>}
           </div>
         ))}

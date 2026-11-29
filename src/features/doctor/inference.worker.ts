@@ -8,7 +8,7 @@ import { MODEL_SPECS } from './modelSpecs'
 
 type State = 'idle' | 'loading' | 'ready' | 'failed' | 'skipped'
 
-interface InitMessage { type: 'init'; version: string; skip: string[] }
+interface InitMessage { type: 'init'; version: string; skip: string[]; onDemand: string[] }
 interface RunMessage { type: 'run'; id: number; inputs: Record<string, Float32Array> }
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope
@@ -18,6 +18,8 @@ const sessions = new Map<string, ort.InferenceSession>()
 const states: Record<string, { state: State; progress: number }> = {}
 for (const spec of MODEL_SPECS) states[spec.id] = { state: 'idle', progress: 0 }
 const ready = new Map<string, Promise<void>>()
+const onDemandIds = new Set<string>()
+let modelVersion = ''
 
 function post() {
   ctx.postMessage({ type: 'status', models: states })
@@ -72,6 +74,8 @@ async function fetchBytes(url: string, version: string, onProgress: (fraction: n
 function init(message: InitMessage) {
   ort.env.wasm.wasmPaths = '/ort/'
   ort.env.wasm.numThreads = 1
+  modelVersion = message.version
+  message.onDemand.forEach((id) => onDemandIds.add(id))
   let previous: Promise<void> = Promise.resolve()
   for (const spec of MODEL_SPECS) {
     if (!spec.required && message.skip.includes(spec.id)) {
@@ -86,7 +90,8 @@ function init(message: InitMessage) {
       post()
       try {
         const bytes = await fetchBytes(spec.url, message.version, (f) => { states[spec.id].progress = f; post() })
-        sessions.set(spec.id, await ort.InferenceSession.create(new Uint8Array(bytes), { executionProviders: ['wasm'] }))
+        // On-demand models are only downloaded into the cache here; the session is built per run and released.
+        if (!onDemandIds.has(spec.id)) sessions.set(spec.id, await ort.InferenceSession.create(new Uint8Array(bytes), { executionProviders: ['wasm'] }))
         states[spec.id].state = 'ready'
       } catch {
         states[spec.id].state = 'failed'
@@ -106,7 +111,15 @@ async function run(message: RunMessage) {
       const data = message.inputs[spec.id]
       if (!data) { outputs[spec.id] = null; continue }
       await ready.get(spec.id)
-      const session = sessions.get(spec.id)
+      let session = sessions.get(spec.id)
+      let temporary = false
+      if (!session && onDemandIds.has(spec.id) && states[spec.id].state === 'ready') {
+        try {
+          const bytes = await fetchBytes(spec.url, modelVersion, () => {})
+          session = await ort.InferenceSession.create(new Uint8Array(bytes), { executionProviders: ['wasm'] })
+          temporary = true
+        } catch { session = undefined }
+      }
       if (!session) {
         if (spec.required) throw new Error(`${spec.id} model unavailable`)
         outputs[spec.id] = null
@@ -124,6 +137,8 @@ async function run(message: RunMessage) {
       } catch (error) {
         if (spec.required) throw error
         outputs[spec.id] = null
+      } finally {
+        if (temporary) await session.release().catch(() => undefined)
       }
     }
     const transfer = Object.values(outputs).filter((v): v is Float32Array => v !== null).map((v) => v.buffer)

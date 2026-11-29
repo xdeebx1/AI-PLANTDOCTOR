@@ -5,9 +5,10 @@ export type ModelState = 'idle' | 'loading' | 'ready' | 'failed' | 'skipped'
 export interface ModelStatus {
   models: Record<string, { state: ModelState; progress: number }>
 }
-export type Engine = 'ensemble' | 'small_only'
+export type Engine = 'ensemble' | 'partial' | 'small_only'
 
 import { MODEL_SPECS } from './modelSpecs'
+import { planOnDemand } from './memoryPlan'
 
 declare const __MODEL_VERSION__: string
 
@@ -98,7 +99,7 @@ export function startModelPreload() {
   }
   if (!skipOptional && OPTIONAL.length) setGuard(true)
   emit({ models: Object.fromEntries(MODEL_SPECS.map((spec) => [spec.id, { state: !spec.required && skipOptional ? 'skipped' : spec.id === REQUIRED[0] ? 'loading' : 'idle', progress: 0 }])) })
-  worker.postMessage({ type: 'init', version: __MODEL_VERSION__, skip: skipOptional ? OPTIONAL : [] })
+  worker.postMessage({ type: 'init', version: __MODEL_VERSION__, skip: skipOptional ? OPTIONAL : [], onDemand: planOnDemand() })
 }
 
 function waitFor(predicate: (s: ModelStatus) => boolean, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
@@ -124,7 +125,7 @@ export async function whenModelsReady(signal?: AbortSignal): Promise<{ engine: E
   const settled = (s: ModelStatus) => OPTIONAL.every((id) => ['ready', 'failed', 'skipped'].includes(stateOf(s, id)))
   if (!settled(status)) await waitFor(settled, OPTIONAL_WAIT_CAP_MS, signal)
   const extras = OPTIONAL.filter((id) => stateOf(status, id) === 'ready')
-  return { engine: extras.length === OPTIONAL.length ? 'ensemble' : 'small_only', extras }
+  return { engine: extras.length === OPTIONAL.length ? 'ensemble' : extras.length ? 'partial' : 'small_only', extras }
 }
 
 export function runInference(inputs: Record<string, Float32Array>, signal?: AbortSignal) {

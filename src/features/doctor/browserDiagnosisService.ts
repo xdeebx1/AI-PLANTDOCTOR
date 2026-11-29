@@ -1,7 +1,8 @@
 import { diseases } from '../../data/diseases'
 import type { Alternative, DiagnosisResult } from './types'
-import { blendProbabilities, toLargeInput } from './ensemble'
-import { noteEngine, runInference, whenModelsReady } from './modelHost'
+import { blendProbabilities, confidentThreshold, prepareInputs } from './pipeline'
+import { MODEL_SPECS } from './modelSpecs'
+import { noteEngine, runInference, whenModelsReady, type Engine } from './modelHost'
 
 // Model: frozen DINOv2-small backbone (int8 ONNX, runs in the browser) + a small linear head
 // trained on PlantDoc (real field photos) + PlantVillage (lab photos) + non-plant photos.
@@ -17,10 +18,6 @@ interface Head {
   temperature: number
   threshold: number
 }
-
-const SIZE = 224
-const MEAN = [0.485, 0.456, 0.406]
-const STD = [0.229, 0.224, 0.225]
 
 function waitWithAbort<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return operation
@@ -47,26 +44,6 @@ function loadHead() {
   return headPromise
 }
 
-async function imageToInput(file: File) {
-  const bitmap = await createImageBitmap(file)
-  const canvas = document.createElement('canvas')
-  canvas.width = SIZE
-  canvas.height = SIZE
-  const context = canvas.getContext('2d', { willReadFrequently: true })
-  if (!context) throw new Error('تعذر تجهيز الصورة داخل المتصفح.')
-  context.drawImage(bitmap, 0, 0, SIZE, SIZE)
-  bitmap.close()
-  const { data } = context.getImageData(0, 0, SIZE, SIZE)
-  const plane = SIZE * SIZE
-  const input = new Float32Array(3 * plane)
-  for (let i = 0; i < plane; i += 1) {
-    for (let c = 0; c < 3; c += 1) {
-      input[c * plane + i] = (data[i * 4 + c] / 255 - MEAN[c]) / STD[c]
-    }
-  }
-  return input
-}
-
 function softmax(values: ArrayLike<number>) {
   let max = -Infinity
   for (let i = 0; i < values.length; i += 1) max = Math.max(max, values[i])
@@ -77,13 +54,10 @@ function softmax(values: ArrayLike<number>) {
 
 export async function getBrowserDiagnosis(file: File, signal?: AbortSignal): Promise<DiagnosisResult> {
   const [head, { extras }] = await Promise.all([waitWithAbort(loadHead(), signal), whenModelsReady(signal)])
-  const inputs: Record<string, Float32Array> = { small: await imageToInput(file) }
-  if (extras.includes('large')) {
-    const largeInput = await toLargeInput(file).catch(() => null)
-    if (largeInput) inputs.large = largeInput
-  }
+  const wanted = MODEL_SPECS.filter((spec) => spec.required || extras.includes(spec.id))
+  const inputs = await prepareInputs(file, wanted)
   const outputs = await runInference(inputs, signal)
-  const features = outputs.small as Float32Array
+  const features = outputs[MODEL_SPECS[0].id] as Float32Array
 
   const standardized = Array.from(features, (value, i) => (value - head.mean[i]) / head.std[i])
   const logits = head.W.map((row, k) => {
@@ -92,10 +66,12 @@ export async function getBrowserDiagnosis(file: File, signal?: AbortSignal): Pro
     return sum / head.temperature
   })
   const smallProbabilities = softmax(logits)
-  const blended = blendProbabilities(smallProbabilities, outputs.large ?? null)
-  const usedEngine: 'ensemble' | 'small_only' = blended ? 'ensemble' : 'small_only'
+  const blend = blendProbabilities(smallProbabilities, outputs)
+  const optionalTotal = MODEL_SPECS.filter((spec) => !spec.required).length
+  const modelsUsed = 1 + (blend?.used.length ?? 0)
+  const usedEngine: Engine = !blend ? 'small_only' : blend.used.length === optionalTotal ? 'ensemble' : 'partial'
   noteEngine(usedEngine)
-  const probabilities = blended ?? smallProbabilities
+  const probabilities = blend?.probabilities ?? smallProbabilities
   const ranked = probabilities
     .map((confidence, index) => ({ confidence, index }))
     .sort((first, second) => second.confidence - first.confidence)
@@ -110,6 +86,8 @@ export async function getBrowserDiagnosis(file: File, signal?: AbortSignal): Pro
     treatment: 'قيد المراجعة',
     isMock: false,
     engine: usedEngine,
+    modelsUsed,
+    modelsTotal: optionalTotal + 1,
   }
 
   if (top.index === notPlantIndex) {
@@ -128,7 +106,7 @@ export async function getBrowserDiagnosis(file: File, signal?: AbortSignal): Pro
     return d ? [{ plant: d.plant, condition: d.nameAr, confidence: Math.round(confidence * 100) }] : []
   })
   // Confident answer: the top class is a supported class and clears the threshold.
-  const confident = top.index === supported[0].index && top.confidence >= head.threshold
+  const confident = top.index === supported[0].index && top.confidence >= confidentThreshold(modelsUsed - 1, head.threshold)
 
   return {
     ...base,
