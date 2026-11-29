@@ -25,7 +25,7 @@
   border: 1px solid var(--line); background: var(--surface); color: var(--text);
   transition: background .2s var(--ease), border-color .2s var(--ease);
 }
-.icon-btn:hover { background: var(--forest-50); border-color: var(--forest-400); }
+@media (hover: hover) { .icon-btn:hover { background: var(--forest-50); border-color: var(--forest-400); } }
 
 /* ---------- Pills, badges, chips ---------- */
 .eyebrow {

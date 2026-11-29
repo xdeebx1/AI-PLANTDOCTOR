@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { AnimatePresence, motion, useScroll, useSpring } from 'framer-motion'
+import { motion, useScroll, useSpring } from 'framer-motion'
 import { BookOpen, Camera, Home, Info, Languages, Menu, ShieldCheck, X } from 'lucide-react'
 import { Logo } from '../ui/Logo'
 
@@ -49,14 +49,28 @@ export function Layout() {
 
   useEffect(() => setDrawerOpen(false), [pathname])
 
+  const menuBtnRef = useRef<HTMLButtonElement>(null)
+  const closeBtnRef = useRef<HTMLButtonElement>(null)
+  const closedByKey = useRef(false)
+
   useEffect(() => {
     if (!drawerOpen) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setDrawerOpen(false) }
+    const root = document.documentElement
+    const gap = window.innerWidth - root.clientWidth
+    const prev = { overflow: document.body.style.overflow, pad: document.body.style.paddingInlineEnd }
     document.body.style.overflow = 'hidden'
+    if (gap > 0) document.body.style.paddingInlineEnd = `${gap}px`
+    menuBtnRef.current?.blur()
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { closedByKey.current = true; setDrawerOpen(false) }
+    }
     window.addEventListener('keydown', onKey)
     return () => {
-      document.body.style.overflow = ''
+      document.body.style.overflow = prev.overflow
+      document.body.style.paddingInlineEnd = prev.pad
       window.removeEventListener('keydown', onKey)
+      if (closedByKey.current) menuBtnRef.current?.focus()
+      closedByKey.current = false
     }
   }, [drawerOpen])
 
@@ -81,7 +95,7 @@ export function Layout() {
               <span>{t('langLabel')}</span>
             </button>
             <Link className="btn btn--sm header-cta" to="/doctor">{t('start')}</Link>
-            <button className="icon-btn menu-btn" type="button" aria-label={t('openMenu')} aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}>
+            <button ref={menuBtnRef} className="icon-btn menu-btn" type="button" aria-label={t('openMenu')} aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}>
               <Menu size={22} aria-hidden="true" />
             </button>
           </div>
@@ -89,29 +103,27 @@ export function Layout() {
         <motion.div className="scroll-progress" style={{ scaleX: progress }} aria-hidden="true" />
       </header>
 
-      <AnimatePresence>
-        {drawerOpen && (
-          <motion.div className="drawer-backdrop" role="presentation" onClick={() => setDrawerOpen(false)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .2 }}>
-            <motion.aside
-              className="drawer" role="dialog" aria-modal="true" aria-label={t('navPrimary')}
-              onClick={(event) => event.stopPropagation()}
-              initial={{ x: isArabic ? '100%' : '-100%' }} animate={{ x: 0 }} exit={{ x: isArabic ? '100%' : '-100%' }}
-              transition={{ duration: .28, ease: [.22, .8, .24, 1] }}
-            >
-              <div className="drawer__head">
-                <Logo onClick={() => setDrawerOpen(false)} />
-                <button className="icon-btn" type="button" aria-label={t('closeMenu')} onClick={() => setDrawerOpen(false)}><X size={20} aria-hidden="true" /></button>
-              </div>
-              <nav className="drawer__nav">
-                {navItems.map(({ to, key, icon: Icon, end }) => (
-                  <NavLink key={to} to={to} end={end}><Icon size={20} aria-hidden="true" />{t(key)}</NavLink>
-                ))}
-              </nav>
-              <Link className="btn btn--lg" to="/doctor">{t('start')}</Link>
-            </motion.aside>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <div className={`drawer-root ${drawerOpen ? 'is-open' : ''}`} aria-hidden={!drawerOpen} {...(drawerOpen ? {} : { inert: true } as object)}>
+        <div className="drawer-backdrop" role="presentation" onClick={() => setDrawerOpen(false)} />
+        <aside className="drawer" role="dialog" aria-modal="true" aria-label={t('navPrimary')}>
+          <div className="drawer__head">
+            <Logo onClick={() => setDrawerOpen(false)} />
+            <button ref={closeBtnRef} className="icon-btn" type="button" aria-label={t('closeMenu')} onClick={() => setDrawerOpen(false)}><X size={22} aria-hidden="true" /></button>
+          </div>
+          <nav className="drawer__nav">
+            {navItems.map(({ to, key, icon: Icon, end }) => (
+              <NavLink key={to} to={to} end={end}><Icon size={22} aria-hidden="true" />{t(key)}</NavLink>
+            ))}
+          </nav>
+          <div className="drawer__foot">
+            <button className="drawer__lang" type="button" onClick={switchLanguage}>
+              <Languages size={20} aria-hidden="true" />
+              <span>{isArabic ? 'English' : 'العربية'}</span>
+            </button>
+            <Link className="btn btn--lg" to="/doctor">{t('start')}</Link>
+          </div>
+        </aside>
+      </div>
 
       <main id="main"><Outlet /></main>
 
