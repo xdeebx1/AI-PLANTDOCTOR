@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, BookOpen, Camera, Check, Copy, CornerUpLeft, Crop, HelpCircle, ImageOff, ImagePlus, Leaf, RotateCcw, ScanLine, Send, Sparkles, Square, Stethoscope, Sun, Trash2, X } from 'lucide-react'
+import { AlertTriangle, BookOpen, Camera, Check, Copy, CornerUpLeft, Crop, HelpCircle, ImageOff, Info, ImagePlus, Leaf, RotateCcw, ScanLine, Send, Sparkles, Square, Stethoscope, Sun, Trash2, X } from 'lucide-react'
 import { FormattedAnswer } from '../components/FormattedAnswer'
 import { DirArrow } from '../components/ui/DirArrow'
 import { diseases } from '../data/diseases'
+import { getModelStatus, startModelPreload, subscribeModelStatus } from '../features/doctor/modelHost'
 import { diagnosisService } from '../features/doctor/diagnosisService'
 import { askBotanicalChat, explainDiagnosis } from '../features/doctor/geminiService'
 import { removeStandardDiagnosisNotice } from '../features/doctor/responseText'
@@ -20,6 +21,7 @@ interface ChatTurn {
   notice?: { kind: 'not_plant' | 'low_confidence'; guesses?: Array<{ plant: string; condition: string; confidence: number }> }
   cancelled?: boolean
   replyTo?: { id: number; label: string }
+  engine?: 'ensemble' | 'small_only'
 }
 
 const STORAGE_KEY = 'nabta-chat-history-v3'
@@ -105,6 +107,17 @@ export function DoctorPage() {
   const [draft, setDraft] = useState('')
   const [replyToId, setReplyToId] = useState<number | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const models = useSyncExternalStore(subscribeModelStatus, getModelStatus)
+  const modelsPreparing = models.small === 'loading' || models.small === 'idle' || models.large === 'idle' || models.large === 'loading'
+  const prepProgress = Math.round(
+    ((models.smallProgress * 24 + (models.large === 'skipped' || models.large === 'failed' ? 54 : models.largeProgress * 54)) / 78) * 100,
+  )
+
+  useEffect(() => {
+    const idle = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback
+    if (idle) idle(startModelPreload, { timeout: 1500 })
+    else window.setTimeout(startModelPreload, 400)
+  }, [])
   const [preview, setPreview] = useState(() => sessionStorage.getItem('nabta-home-image') || '')
   const [previewName, setPreviewName] = useState(() => sessionStorage.getItem('nabta-home-name') || '')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
@@ -266,6 +279,7 @@ export function DoctorPage() {
       if (!file || file.size === 0) throw new Error(t('unsupportedImage'))
       const result = await diagnosisService.diagnose(file, controller.signal)
       if (controller.signal.aborted) return
+      setTurns((current) => current.map((item) => (item.id === turn.id ? { ...item, engine: result.engine } : item)))
       if (result.verdict === 'not_plant' || result.verdict === 'low_confidence') {
         // Never present a weak guess as a diagnosis and never ask Gemini for a treatment plan for it.
         const notice: ChatTurn['notice'] = result.verdict === 'not_plant'
@@ -351,7 +365,8 @@ export function DoctorPage() {
 
   const startReply = (id: number) => {
     setReplyToId(id)
-    window.setTimeout(() => inputRef.current?.focus(), 0)
+    // Focus inside the tap handler itself: iOS only opens the keyboard for a focus() made during the tap.
+    inputRef.current?.focus()
   }
 
   const replyTurn = replyToId !== null ? turns.find((item) => item.id === replyToId) : undefined
@@ -477,6 +492,7 @@ export function DoctorPage() {
                 replying={replyToId === turn.id}
               />
             )}
+            {turn.engine === 'small_only' && (turn.result || turn.notice) && <p className="engine-note" role="note"><Info size={14} aria-hidden="true" />{t('engineNote')}</p>}
             {turn.cancelled && <p className="cancelled-note" role="status">{t('responseStopped')}</p>}
           </div>
         ))}
@@ -484,7 +500,15 @@ export function DoctorPage() {
         {loading && streamingTurnId === null && (
           <div className="analyzing" role="status">
             <span className="analyzing__ring" aria-hidden="true" />
-            <div><strong>{t('loadingReport')}</strong><p>{t('loadingReportHint')}</p></div>
+            {modelsPreparing ? (
+              <div className="analyzing__body">
+                <strong>{t('prepTitle')}</strong>
+                <p>{t('prepHint')}</p>
+                <div className="meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={prepProgress}><span style={{ width: `${Math.max(6, prepProgress)}%` }} /></div>
+              </div>
+            ) : (
+              <div><strong>{t('loadingReport')}</strong><p>{t('loadingReportHint')}</p></div>
+            )}
           </div>
         )}
         {error && (

@@ -18,6 +18,7 @@ export interface DiagnosisResult {
   prevention: string
   treatment: string
   isMock: boolean
+  engine?: 'ensemble' | 'small_only'
   explanation?: string
   verdict?: DiagnosisVerdict
   guesses?: Array<{ plant: string; condition: string; confidence: number }>

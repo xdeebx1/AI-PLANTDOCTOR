@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv } from 'vite'
+import { statSync } from 'node:fs'
 import tailwindcss from '@tailwindcss/vite'
 import { streamGeminiAnswer, type GeminiRequest } from './api/geminiCore.js'
 
@@ -77,5 +78,14 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), tailwindcss(), geminiPlugin],
+    worker: { format: 'es' as const },
+    define: {
+      // Changes whenever a model file changes, so cached copies are replaced.
+      __MODEL_VERSION__: JSON.stringify(
+        ['backbone.int8.onnx', 'plant_effv2m.wq8.onnx', 'head.json']
+          .map((name) => { try { return statSync(`public/model/${name}`).size } catch { return 0 } })
+          .join('-'),
+      ),
+    },
   }
 })
