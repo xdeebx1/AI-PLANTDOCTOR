@@ -18,7 +18,7 @@
 .chip-scroll::-webkit-scrollbar { display: none; }
 .chip-scroll .chip { flex: none; }
 @media (min-width: 900px) {
-  .filters__inner { grid-template-columns: minmax(260px, 1fr) auto; }
+  .filters__inner { grid-template-columns: minmax(260px, 1fr) 300px; }
   .chip-scroll { grid-column: 1 / -1; margin-inline: 0; padding-inline: 0; mask-image: none; flex-wrap: wrap; overflow: visible; }
 }
 .library { padding-block: var(--s-6) var(--section-y); }
@@ -32,7 +32,8 @@
 .disease-card__media .pill { position: absolute; top: var(--s-2); inset-inline-start: var(--s-2); box-shadow: var(--shadow-sm); background-clip: padding-box; }
 .disease-card__media .pill--healthy { background: #fff; } .disease-card__media .pill--diseased { background: #fff; }
 .disease-card__body { padding: var(--s-3) var(--s-4) var(--s-4); display: grid; gap: 2px; }
-.disease-card__body h2, .disease-card__body h3 { font-size: var(--text-base); line-height: 1.45; min-height: 2.9em; }
+.disease-card__body h2, .disease-card__body h3 { font-size: var(--text-base); line-height: 1.45; }
+@media (max-width: 639px) { .disease-card__body h2, .disease-card__body h3 { min-height: 2.9em; } }
 .disease-card__body p { font-size: var(--text-sm); color: var(--text-muted); }
 .empty-state { display: grid; justify-items: center; text-align: center; gap: var(--s-3); padding: var(--s-16) var(--s-4); }
 .empty-state--page { min-height: 50vh; align-content: center; }
