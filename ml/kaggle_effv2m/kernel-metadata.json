@@ -1,0 +1,13 @@
+{
+  "id": "ahmeddeeb55/nabta-effv2m",
+  "title": "nabta-effv2m",
+  "code_file": "nabta_effv2m.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_internet": "true",
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": []
+}
