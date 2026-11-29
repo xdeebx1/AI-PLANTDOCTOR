@@ -1,6 +1,7 @@
 import * as ort from 'onnxruntime-web/wasm'
 import { diseases } from '../../data/diseases'
 import type { Alternative, DiagnosisResult } from './types'
+import { blendWithPlantModel, prefetchPlantModel } from './ensemble'
 
 // Model: frozen DINOv2-small backbone (int8 ONNX, runs in the browser) + a small linear head
 // trained on PlantDoc (real field photos) + PlantVillage (lab photos) + non-plant photos.
@@ -46,7 +47,10 @@ function load() {
       ort.InferenceSession.create('/model/backbone.int8.onnx', { executionProviders: ['wasm'] }),
     ])
     if (!headResponse.ok) throw new Error('تعذر تحميل نموذج نبتة.')
-    return { session, head: (await headResponse.json()) as Head }
+    const loaded = { session, head: (await headResponse.json()) as Head }
+    // Start the large second model only after the small one is ready (page stays usable).
+    window.setTimeout(prefetchPlantModel, 1500)
+    return loaded
   })()
   sessionPromise.catch(() => { sessionPromise = null })
   return sessionPromise
@@ -91,7 +95,7 @@ export async function getBrowserDiagnosis(file: File, signal?: AbortSignal): Pro
     for (let i = 0; i < row.length; i += 1) sum += row[i] * standardized[i]
     return sum / head.temperature
   })
-  const probabilities = softmax(logits)
+  const probabilities = await waitWithAbort(blendWithPlantModel(file, softmax(logits)), signal)
   const ranked = probabilities
     .map((confidence, index) => ({ confidence, index }))
     .sort((first, second) => second.confidence - first.confidence)
