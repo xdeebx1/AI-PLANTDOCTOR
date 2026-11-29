@@ -28,7 +28,7 @@ interface GeminiResponse {
 }
 
 /** Max wait for the first text from one model before trying the next. */
-const FIRST_TEXT_TIMEOUT_MS = 4000
+const FIRST_TEXT_TIMEOUT_MS = 2500
 
 const MODEL_NAMES = [
   'gemini-2.5-flash',
