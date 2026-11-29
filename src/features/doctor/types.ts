@@ -1,4 +1,4 @@
-export type DiagnosisVerdict = 'ok' | 'unsure' | 'not_plant'
+export type DiagnosisVerdict = 'ok' | 'low_confidence' | 'not_plant'
 
 export type DiagnosisStatus = 'healthy' | 'diseased'
 
@@ -20,5 +20,6 @@ export interface DiagnosisResult {
   isMock: boolean
   explanation?: string
   verdict?: DiagnosisVerdict
+  guesses?: Array<{ plant: string; condition: string; confidence: number }>
 }
 

@@ -107,32 +107,32 @@ export async function getBrowserDiagnosis(file: File, signal?: AbortSignal): Pro
     isMock: false,
   }
 
-  if (top.index === otherPlantIndex) {
-    // A plant, but not one of the supported species: say unsure instead of guessing.
-    return { ...base, plant: '', condition: '', confidence: Math.round(top.confidence * 100), status: 'diseased', alternatives: [], verdict: 'unsure' }
-  }
-
   if (top.index === notPlantIndex) {
     return { ...base, plant: '', condition: '', confidence: Math.round(top.confidence * 100), status: 'diseased', alternatives: [], verdict: 'not_plant' }
   }
 
-  const alternatives: Alternative[] = ranked
-    .filter((item) => item.index !== notPlantIndex && item.index !== otherPlantIndex)
-    .slice(1, 4)
-    .map(({ confidence, index }) => {
-      const alternative = diseases.find((item) => item.id === head.classes[index])
-      return { name: alternative?.nameEn ?? head.classes[index], confidence: Math.round(confidence * 100) }
-    })
-  const disease = diseases.find((item) => item.id === head.classes[top.index])
-  if (!disease) throw new Error('نتيجة النموذج لا تطابق كتالوج الفئات.')
+  const supported = ranked.filter((item) => item.index !== notPlantIndex && item.index !== otherPlantIndex)
+  const alternatives: Alternative[] = supported.slice(1, 4).map(({ confidence, index }) => {
+    const alternative = diseases.find((item) => item.id === head.classes[index])
+    return { name: alternative?.nameEn ?? head.classes[index], confidence: Math.round(confidence * 100) }
+  })
+  const best = diseases.find((item) => item.id === head.classes[supported[0].index])
+  if (!best) throw new Error('نتيجة النموذج لا تطابق كتالوج الفئات.')
+  const guesses = supported.slice(0, 3).flatMap(({ confidence, index }) => {
+    const d = diseases.find((item) => item.id === head.classes[index])
+    return d ? [{ plant: d.plant, condition: d.nameAr, confidence: Math.round(confidence * 100) }] : []
+  })
+  // Confident answer: the top class is a supported class and clears the threshold.
+  const confident = top.index === supported[0].index && top.confidence >= head.threshold
 
   return {
     ...base,
-    plant: disease.plant,
-    condition: disease.nameAr,
-    confidence: Math.round(top.confidence * 100),
-    status: disease.status,
+    plant: best.plant,
+    condition: best.nameAr,
+    confidence: Math.round(supported[0].confidence * 100),
+    status: best.status,
     alternatives,
-    verdict: top.confidence >= head.threshold ? 'ok' : 'unsure',
+    guesses,
+    verdict: confident ? 'ok' : 'low_confidence',
   }
 }

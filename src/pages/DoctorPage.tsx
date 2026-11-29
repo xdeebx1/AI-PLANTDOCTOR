@@ -218,16 +218,22 @@ export function DoctorPage() {
       if (!file || file.size === 0) throw new Error(t('unsupportedImage'))
       const result = await diagnosisService.diagnose(file, controller.signal)
       if (controller.signal.aborted) return
-      if (result.verdict === 'not_plant' || result.verdict === 'unsure') {
-        // Do not show a guessed class or ask Gemini to explain it.
+      if (result.verdict === 'not_plant' || result.verdict === 'low_confidence') {
+        // Never present a weak guess as a diagnosis and never ask Gemini for a treatment plan for it.
         const arabic = document.documentElement.lang === 'ar'
-        const message = result.verdict === 'not_plant'
-          ? (arabic
-              ? 'الصورة دي مش شكلها ورقة نبات. ارفع صورة قريبة وواضحة لورقة واحدة وهحاول أشخّصها.'
-              : 'This does not look like a plant leaf. Upload a clear close-up of a single leaf and I will try again.')
-          : (arabic
-              ? `مش متأكد من التشخيص (أعلى احتمال ${result.confidence}% وده أقل من الحد الآمن). جرّب صورة أوضح لورقة واحدة في ضوء كويس، ولو الأعراض شديدة اسأل مهندس زراعي.`
-              : `I am not sure about this one (best guess only ${result.confidence}%, below the safe threshold). Try a clearer photo of one leaf in good light, and ask a local agronomist if symptoms are severe.`)
+        let message: string
+        if (result.verdict === 'not_plant') {
+          message = arabic
+            ? 'الصورة دي مش شكلها ورقة نبات. ارفع صورة قريبة وواضحة لورقة واحدة وهحاول أشخّصها.'
+            : 'This does not look like a plant leaf. Upload a clear close-up of a single leaf and I will try again.'
+        } else {
+          const lines = (result.guesses ?? []).map((guess, index) =>
+            `${index + 1}. ${guess.plant}: ${guess.condition} (${guess.confidence}%)`,
+          )
+          message = arabic
+            ? `**ثقة منخفضة.** دي أقرب التخمينات، مش تشخيص مؤكد:\n${lines.join('\n')}\nجرّب صورة أقرب وأوضح لورقة واحدة، ولو الأعراض شديدة اسأل مهندس زراعي.`
+            : `**Low confidence.** These are the closest guesses, not a confirmed diagnosis:\n${lines.join('\n')}\nTry a closer, clearer photo of one leaf, and ask a local agronomist if symptoms are severe.`
+        }
         setTurns((current) => current.map((item) =>
           item.id === turn.id ? { ...item, assistantText: message } : item,
         ))
