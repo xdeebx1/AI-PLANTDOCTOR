@@ -96,7 +96,8 @@ export async function getBrowserDiagnosis(file: File, signal?: AbortSignal): Pro
     .map((confidence, index) => ({ confidence, index }))
     .sort((first, second) => second.confidence - first.confidence)
   const top = ranked[0]
-  const notPlantIndex = head.classes.length - 1
+  const notPlantIndex = head.classes.indexOf('__not_plant__')
+  const otherPlantIndex = head.classes.indexOf('__other_plant__')
 
   const base = {
     symptoms: 'قيد المراجعة',
@@ -106,12 +107,17 @@ export async function getBrowserDiagnosis(file: File, signal?: AbortSignal): Pro
     isMock: false,
   }
 
+  if (top.index === otherPlantIndex) {
+    // A plant, but not one of the supported species: say unsure instead of guessing.
+    return { ...base, plant: '', condition: '', confidence: Math.round(top.confidence * 100), status: 'diseased', alternatives: [], verdict: 'unsure' }
+  }
+
   if (top.index === notPlantIndex) {
     return { ...base, plant: '', condition: '', confidence: Math.round(top.confidence * 100), status: 'diseased', alternatives: [], verdict: 'not_plant' }
   }
 
   const alternatives: Alternative[] = ranked
-    .filter((item) => item.index !== notPlantIndex)
+    .filter((item) => item.index !== notPlantIndex && item.index !== otherPlantIndex)
     .slice(1, 4)
     .map(({ confidence, index }) => {
       const alternative = diseases.find((item) => item.id === head.classes[index])

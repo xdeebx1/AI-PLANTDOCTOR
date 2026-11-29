@@ -49,7 +49,7 @@ function getRequestContents(body: GeminiRequest) {
           context,
           'Treat the confidence percentage as confidence in the complete top class, not plant identification alone.',
           'Focus on what the top predicted condition means. The interface already shows the class, score, and alternative scores; do not repeat or relist those percentages.',
-          'Keep the explanation concise and easy to scan, with a few short sentences or a brief list.',
+          'Keep the explanation concise and easy to scan. Structure the reply as short sections, each starting with a bold label line (for example **Diagnosis**, **What it means**, **Treatment steps**) followed by one short sentence or a bullet list. Put the treatment steps as a numbered list. This is formatting only: do not add facts that were not already part of the explanation.',
           'Give relevant, cautious next steps; do not infer symptoms that were not provided.',
           'Do not return a template, headings without content, or a generic introduction.',
           'Do not add a generic diagnosis disclaimer; the product provides that information on its guidelines page. Never claim certainty.',
