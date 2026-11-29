@@ -54,7 +54,7 @@ export function blendProbabilities(headProbabilities: number[], outputs: Record<
   const parts: { weight: number; probs: number[]; map: readonly number[]; id: string }[] = []
   for (const spec of MODEL_SPECS) {
     const logits = outputs[spec.id]
-    if (spec.kind !== 'logits' || spec.role === 'vote' || !logits || !spec.classMap) continue
+    if (spec.kind !== 'logits' || !logits || !spec.classMap) continue
     const probs = softmax(logits, spec.temperature ?? 1)
     if (probs.length !== spec.classMap.length) continue // malformed output: ignore this model
     parts.push({ weight: spec.weight, probs, map: spec.classMap, id: spec.id })

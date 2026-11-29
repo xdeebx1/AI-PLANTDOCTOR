@@ -35,14 +35,7 @@ export interface ModelSpec {
   /** Rough resident memory in MB once loaded (wasm copy + activations). Estimates, replace with measured values. */
   memoryMB: number
   required: boolean
-  /** 'blend' (default): its answer goes into the class blend. 'vote': it only votes on "not a plant" (the highest not-plant confidence among all models decides the rejection). */
-  role?: 'blend' | 'vote'
-  /** 'features' models used as voters: URL of their own linear head. */
-  headUrl?: string
 }
-
-/** A photo is rejected as "not a plant" when ANY model gives not-plant at least this probability. Measured on easy/medium/hard sets, see the test report. */
-export const NOT_PLANT_VOTE_THRESHOLD = 0.3
 
 const IMAGENET_MEAN = [0.485, 0.456, 0.406] as const
 const IMAGENET_STD = [0.229, 0.224, 0.225] as const
@@ -54,9 +47,6 @@ export const MODEL_SPECS: readonly ModelSpec[] = [
   // The earlier frozen int8 model (backbone.int8.onnx + head.json) stays in /model unchanged.
   { id: 'small', url: '/model/dino_ft.fp16.onnx', input: 'x', output: 'f', size: 224, mean: IMAGENET_MEAN, std: IMAGENET_STD, kind: 'features', weight: 0.5, mb: 44, memoryMB: 130, required: true },
   { id: 'large', url: '/model/plant_effv2m.wq8.onnx', input: 'input', output: 'logits', size: 256, mean: IMAGENET_MEAN, std: IMAGENET_STD, kind: 'logits', weight: 0.5, temperature: 1, classMap: PLANTDOC_28_MAP, mb: 54, memoryMB: 140, required: false },
-  // Two more models vote on "not a plant" only (the class blend is unchanged): the earlier frozen DINOv2 (int8 + head.json) and the fine-tuned EfficientNetV2-M (40 classes).
-  { id: 'old_small', url: '/model/backbone.int8.onnx', input: 'x', output: 'f', size: 224, mean: IMAGENET_MEAN, std: IMAGENET_STD, kind: 'features', weight: 0, mb: 24, memoryMB: 70, required: false, role: 'vote', headUrl: '/model/head.json' },
-  { id: 'eff_ft', url: '/model/effv2m_ft.wq8.onnx', input: 'input', output: 'logits', size: 256, mean: IMAGENET_MEAN, std: IMAGENET_STD, kind: 'logits', weight: 0, temperature: 0.7834, mb: 54, memoryMB: 140, required: false, role: 'vote' },
 ]
 
 /**
