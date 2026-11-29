@@ -180,7 +180,7 @@ describe('stalled model', () => {
       })
       const chunks: string[] = []
       const pending = streamGeminiAnswer({ mode: 'chat', language: 'en', message: 'hi' }, 'k', (t) => chunks.push(t), fakeFetch)
-      await vi.advanceTimersByTimeAsync(4000)
+      await vi.advanceTimersByTimeAsync(3000)
       await expect(pending).resolves.toBe('ok answer')
       expect(calls).toHaveLength(2)
       expect(calls[0]).not.toBe(calls[1])
