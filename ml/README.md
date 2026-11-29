@@ -18,3 +18,8 @@ Measured (flat 38+2 head, unsure threshold 0.8):
 - Non-plant: 100% rejected; photos of unsupported plant species: 95% rejected.
 A two-stage model (plant first, then disease inside that plant) was tested on the same sets and was not better (PlantDoc 50.4% vs 51.3%), so the flat head is shipped.
 Classes with NO field photos in PlantDoc or PlantWild: grape esca, peach bacterial spot, tomato spider mites, tomato target spot. Grape leaf blight is matched to PlantWild's "grape leaf spot", which is an approximation.
+
+Update (more PlantWild data, up to 300 field photos per class, 8,100 PlantWild photos used, train set 9,777, LR head C=0.01, threshold 0.8):
+- PlantDoc field test: 55.5% top-1 (was 51.3%), answers 43%, right on 69% of those, 13.6% of all photos confident wrong.
+- PlantWild held-out: 71.8%. PlantVillage lab: 88.5%. Non-plant: 100% rejected.
+- A 512-unit MLP head was tried and was not better (PlantDoc 52.5%, more confident wrong answers).
