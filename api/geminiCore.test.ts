@@ -145,7 +145,7 @@ describe('Gemini request construction', () => {
   it('passes cancellation to the provider and does not retry an aborted request', async () => {
     const controller = new AbortController()
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
-      expect(init?.signal).toBe(controller.signal)
+      expect(init?.signal).toBeInstanceOf(AbortSignal)
       controller.abort()
       throw new DOMException('Aborted', 'AbortError')
     })

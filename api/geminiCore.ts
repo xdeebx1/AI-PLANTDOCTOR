@@ -27,6 +27,9 @@ interface GeminiResponse {
   error?: { message?: string }
 }
 
+/** Max wait for the first text of one attempt. */
+const FIRST_TEXT_TIMEOUT_MS = 3500
+
 const MODEL_NAMES = [
   'gemini-2.5-flash',
   'gemini-3.1-flash-lite-preview',
@@ -239,7 +242,19 @@ export async function streamGeminiAnswer(
 ): Promise<string> {
   let lastError = 'Gemini request failed'
 
-  for (const modelName of MODEL_NAMES) {
+  // Measured: about 1 call in 8 stalls 8-28 s on the first model (the fallback models reject at once, so
+  // switching model does not help). Retrying the same model after FIRST_TEXT_TIMEOUT_MS usually answers in ~1 s.
+  const attempts = MODEL_NAMES.flatMap((name, index) =>
+    index === 0 ? [name, name, name] : [name])
+  for (const [attemptIndex, modelName] of attempts.entries()) {
+    const isLast = attemptIndex === attempts.length - 1
+    const attempt = new AbortController()
+    const forwardAbort = () => attempt.abort()
+    signal?.addEventListener('abort', forwardAbort)
+    let stalled = false
+    let timer: ReturnType<typeof setTimeout> | undefined = isLast || attemptIndex >= 2 ? undefined : setTimeout(() => { stalled = true; attempt.abort() }, FIRST_TEXT_TIMEOUT_MS)
+    const stopTimer = () => { if (timer) { clearTimeout(timer); timer = undefined } }
+    const cleanup = () => { stopTimer(); signal?.removeEventListener('abort', forwardAbort) }
     let response: Response
     try {
       response = await request(
@@ -251,16 +266,18 @@ export async function streamGeminiAnswer(
             'x-goog-api-key': apiKey,
           },
           body: JSON.stringify(getGeminiRequestBody(body, modelName)),
-          signal,
+          signal: attempt.signal,
         },
       )
     } catch (error) {
+      cleanup()
       if (signal?.aborted) throw error
-      lastError = 'Gemini service unavailable'
+      lastError = stalled ? 'Gemini timed out' : 'Gemini service unavailable'
       continue
     }
 
     if (!response.ok) {
+      cleanup()
       const errorText = await response.text()
       let providerMessage: string | undefined
       try {
@@ -278,11 +295,16 @@ export async function streamGeminiAnswer(
 
     let emittedChunk = false
     try {
-      return await consumeGeminiStream(response, (text) => {
+      const answer = await consumeGeminiStream(response, (text) => {
+        if (!emittedChunk) stopTimer()
         emittedChunk = true
         onChunk(text)
       })
+      cleanup()
+      return answer
     } catch (error) {
+      cleanup()
+      if (signal?.aborted) throw error
       if (emittedChunk) throw error
       lastError = error instanceof Error ? error.message : 'Gemini stream failed'
     }
