@@ -18,6 +18,7 @@ interface ChatTurn {
 }
 
 const STORAGE_KEY = 'nabta-chat-history-v3'
+const MAX_STORED_TURNS = 40
 
 function restoreChatHistory(): ChatTurn[] {
   try {
@@ -57,7 +58,20 @@ export function DoctorPage() {
   const [error, setError] = useState('')
   const [turns, setTurns] = useState<ChatTurn[]>(restoreChatHistory)
 
-  useEffect(() => localStorage.setItem(STORAGE_KEY, JSON.stringify(turns)), [turns])
+  useEffect(() => {
+    // Image data URLs are megabytes each and used to fill the ~5 MB localStorage quota
+    // after a handful of photos, which made the save throw. Store text and results only.
+    const slim = turns.slice(-MAX_STORED_TURNS).map(({ image: _image, ...turn }) => turn)
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(slim))
+    } catch {
+      try {
+        localStorage.removeItem(STORAGE_KEY)
+      } catch {
+        // storage unavailable: keep the chat in memory only
+      }
+    }
+  }, [turns])
 
   useEffect(() => () => requestControllerRef.current?.abort(), [])
 
@@ -106,6 +120,7 @@ export function DoctorPage() {
       return
     }
     setError('')
+    if (inputRef.current) inputRef.current.value = ''
     setPreviewName(file.name)
     setSelectedFile(file)
     const reader = new FileReader()
@@ -200,7 +215,7 @@ export function DoctorPage() {
         const blob = await (await fetch(preview, { signal: controller.signal })).blob()
         file = new File([blob], previewName || 'leaf.jpg', { type: blob.type || 'image/jpeg' })
       }
-      if (!file) file = new File([''], previewName || 'leaf.jpg', { type: 'image/jpeg' })
+      if (!file || file.size === 0) throw new Error(t('unsupportedImage'))
       const result = await diagnosisService.diagnose(file, controller.signal)
       if (controller.signal.aborted) return
       setTurns((current) => current.map((item) =>
@@ -360,7 +375,7 @@ export function DoctorPage() {
         )}
         <div className="composer">
           <button className="attach-button" type="button" aria-label={t('attach')} disabled={loading} onClick={() => inputRef.current?.click()}><Plus size={20} /></button>
-          <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={loading} onChange={(event) => selectFile(event.target.files?.[0])} />
+          <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={loading} onChange={(event) => { selectFile(event.target.files?.[0]); event.target.value = '' }} />
           <input className="chat-input" value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void send() }} placeholder={t('chatPlaceholder')} aria-label="Chat message" />
           {loading ? (
             <button className="stop-button" type="button" onClick={stopResponse} aria-label={t('stopGeneration')}>

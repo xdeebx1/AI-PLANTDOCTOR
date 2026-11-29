@@ -58,13 +58,25 @@ function getRequestContents(body: GeminiRequest) {
     }]
   }
 
-  const history = (body.history ?? [])
+  const recent = (body.history ?? [])
     .slice(-12)
     .filter((message) => message.content.trim())
-    .map((message) => ({
-      role: message.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: message.content }],
-    }))
+  // Gemini needs the conversation to start with a user turn and to alternate roles.
+  const alternating: typeof recent = []
+  for (const message of recent) {
+    const last = alternating[alternating.length - 1]
+    if (last && last.role === message.role) {
+      alternating[alternating.length - 1] = { role: last.role, content: `${last.content}\n${message.content}` }
+    } else {
+      alternating.push(message)
+    }
+  }
+  while (alternating.length > 0 && alternating[0].role !== 'user') alternating.shift()
+  if (alternating.length > 0 && alternating[alternating.length - 1].role === 'user') alternating.pop()
+  const history = alternating.map((message) => ({
+    role: message.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: message.content }],
+  }))
 
   return [
     ...history,

@@ -28,7 +28,10 @@ describe('Gemini request construction', () => {
       mode: 'chat',
       language: 'en',
       message: ' How should I water basil? ',
-      history: [{ role: 'assistant', content: 'I can help with plant care.' }],
+      history: [
+        { role: 'user', content: 'Hi' },
+        { role: 'assistant', content: 'I can help with plant care.' },
+      ],
     }
 
     const answer = await streamGeminiAnswer(payload, 'test-key', (chunk) => streamed.push(chunk), fetchMock)
@@ -51,6 +54,7 @@ describe('Gemini request construction', () => {
       'Do not answer a different question or introduce yourself unless the user greets you.',
     )
     expect(requestBody.contents).toEqual([
+      { role: 'user', parts: [{ text: 'Hi' }] },
       { role: 'model', parts: [{ text: 'I can help with plant care.' }] },
       {
         role: 'user',
@@ -64,6 +68,22 @@ describe('Gemini request construction', () => {
     ])
     expect(requestBody.generationConfig.maxOutputTokens).toBeGreaterThan(180)
     expect(requestBody.generationConfig.thinkingConfig.thinkingBudget).toBe(0)
+  })
+
+  it('drops a leading assistant turn so the history starts with the user', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(streamingResponse(['ok']))
+    await streamGeminiAnswer({
+      mode: 'chat',
+      language: 'en',
+      message: 'Next?',
+      history: [
+        { role: 'assistant', content: 'old answer' },
+        { role: 'user', content: 'q' },
+        { role: 'assistant', content: 'a' },
+      ],
+    }, 'test-key', () => undefined, fetchMock)
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as { contents: Array<{ role: string }> }
+    expect(body.contents.map((item) => item.role)).toEqual(['user', 'model', 'user'])
   })
 
   it('includes the detected class and cautious diagnosis instructions for image results', async () => {
