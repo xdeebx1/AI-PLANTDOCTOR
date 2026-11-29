@@ -28,7 +28,7 @@ interface GeminiResponse {
 }
 
 /** Max wait for the first text from one model before trying the next. */
-const FIRST_TEXT_TIMEOUT_MS = 2500
+const FIRST_TEXT_TIMEOUT_MS = 3500
 
 const MODEL_NAMES = [
   'gemini-2.5-flash',
@@ -242,14 +242,16 @@ export async function streamGeminiAnswer(
 ): Promise<string> {
   let lastError = 'Gemini request failed'
 
-  for (const modelName of MODEL_NAMES) {
+  for (const [modelIndex, modelName] of MODEL_NAMES.entries()) {
+    const isLast = modelIndex === MODEL_NAMES.length - 1
     // Each model gets FIRST_TEXT_TIMEOUT_MS to produce its first text. A model that stalls is
     // abandoned and the next one is tried (measured: about 1 call in 10 stalled 8-28 s without this).
     const attempt = new AbortController()
     const forwardAbort = () => attempt.abort()
     signal?.addEventListener('abort', forwardAbort)
     let stalled = false
-    let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => { stalled = true; attempt.abort() }, FIRST_TEXT_TIMEOUT_MS)
+    // The last model is never cut short: an slow answer beats no answer.
+    let timer: ReturnType<typeof setTimeout> | undefined = isLast ? undefined : setTimeout(() => { stalled = true; attempt.abort() }, FIRST_TEXT_TIMEOUT_MS)
     const stopTimer = () => { if (timer) { clearTimeout(timer); timer = undefined } }
     const cleanup = () => { stopTimer(); signal?.removeEventListener('abort', forwardAbort) }
     let response: Response
