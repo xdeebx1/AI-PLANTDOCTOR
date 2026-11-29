@@ -60,10 +60,11 @@ export function Layout() {
     }
   }, [drawerOpen])
 
+  const isChat = pathname === '/doctor'
   const switchLanguage = () => i18n.changeLanguage(isArabic ? 'en' : 'ar')
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${isChat ? 'app-shell--chat' : ''}`}>
       <a className="skip-link" href="#main">{t('skipToContent')}</a>
       <ScrollToTop />
       <header className={`site-header ${scrolled ? 'is-scrolled' : ''}`}>
@@ -114,7 +115,7 @@ export function Layout() {
 
       <main id="main"><Outlet /></main>
 
-      <footer className="site-footer">
+      {!isChat && <footer className="site-footer">
         <div className="container site-footer__grid">
           <div className="site-footer__brand">
             <Logo light />
@@ -135,7 +136,7 @@ export function Layout() {
           <p>{t('footerDisclaimer')}</p>
           <p>© {new Date().getFullYear()} {isArabic ? 'نبتة' : 'Nabta'}</p>
         </div>
-      </footer>
+      </footer>}
     </div>
   )
 }

@@ -111,7 +111,7 @@ html[dir="rtl"] .user-msg { border-radius: var(--r-lg) var(--r-lg) 6px var(--r-l
 .report__link:hover { color: var(--forest-900); }
 
 /* Composer (sticky, in flow: never covers the last message) */
-.composer-dock { position: sticky; bottom: 0; z-index: 40; padding-block: var(--s-4) max(var(--s-3), env(safe-area-inset-bottom)); background: linear-gradient(180deg, transparent, var(--bg) 28%); }
+.composer-dock { flex: none; z-index: 40; padding-block: var(--s-4) max(var(--s-3), env(safe-area-inset-bottom)); background: linear-gradient(180deg, transparent, var(--bg) 28%); }
 .composer-preview { display: flex; align-items: center; gap: var(--s-3); width: fit-content; max-width: 100%; margin-bottom: var(--s-2); padding: 6px; padding-inline-end: var(--s-2); border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-md); }
 .composer-preview img { width: 56px; height: 56px; object-fit: cover; border-radius: var(--r-md); }
 .composer-preview span { font-size: var(--text-sm); color: var(--text-muted); }
@@ -124,3 +124,26 @@ html[dir="rtl"] .user-msg { border-radius: var(--r-lg) var(--r-lg) 6px var(--r-l
 .composer__send { min-height: 48px; flex: none; padding-inline: 1.1rem; }
 html[dir="rtl"] .send-icon { transform: scaleX(-1); }
 @media (max-width: 560px) { .composer__send span { display: none; } .composer__send { width: 48px; padding: 0; } .copy-btn span { display: none; } .copy-btn { width: 36px; justify-content: center; padding: 0; } }
+
+/* Chat page: exactly one screen, only the message list scrolls */
+.app-shell--chat { height: 100vh; height: 100dvh; overflow: hidden; }
+.app-shell--chat > main { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.app-shell--chat .doctor { flex: 1; min-height: 0; overflow: hidden; }
+.doctor__scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scroll-behavior: smooth; }
+.doctor__scroll > .doctor__column { display: grid; align-content: start; gap: var(--s-5); padding-block: var(--s-6) var(--s-4); }
+.doctor > .doctor__column { padding-block: 0; }
+.composer-dock { background: var(--bg); border-top: 1px solid var(--line); padding-block: var(--s-3) max(var(--s-3), env(safe-area-inset-bottom)); }
+@media (max-height: 760px) {
+  .doctor__scroll > .doctor__column { gap: var(--s-4); padding-block: var(--s-4) var(--s-3); }
+  .doctor-empty { gap: var(--s-3); }
+  .doctor-empty h1 { font-size: var(--text-3xl); }
+  .doctor-empty > p { font-size: var(--text-base); }
+  .dropzone { min-height: 0; padding: var(--s-5) var(--s-4); }
+  .prompts { padding-top: var(--s-3); }
+}
+@media (max-height: 900px) {
+  .tips { display: none; }
+  .dropzone { min-height: 0; padding: var(--s-5) var(--s-4); }
+  .doctor-empty h1 { font-size: var(--text-3xl); }
+}
+@media (max-height: 760px) { .doctor-empty > p { display: none; } .dropzone__hint { display: none; } .prompts p { display: none; } .prompts { border-top: 0; padding-top: 0; } }

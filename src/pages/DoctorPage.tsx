@@ -52,6 +52,7 @@ export function DoctorPage() {
   const galleryRef = useRef<HTMLInputElement>(null)
   const cameraRef = useRef<HTMLInputElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const autoSendRef = useRef(false)
   const pickAutoRef = useRef(true)
   const clearTimerRef = useRef<number | null>(null)
@@ -307,7 +308,7 @@ export function DoctorPage() {
   const lastLength = (lastTurn?.assistantText?.length ?? 0) + (lastTurn?.result?.explanation?.length ?? 0)
   useEffect(() => {
     if (turns.length === 0) return
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
   }, [turns.length, lastLength, lastTurn?.result, lastTurn?.notice, loading, error])
 
   useEffect(() => () => { if (clearTimerRef.current) window.clearTimeout(clearTimerRef.current) }, [])
@@ -351,6 +352,7 @@ export function DoctorPage() {
       <input ref={cameraRef} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden disabled={loading} onChange={(event) => { selectFile(event.target.files?.[0], pickAutoRef.current); event.target.value = '' }} />
       {dragging && <div className="doctor__drop-veil" aria-hidden="true"><ImagePlus size={40} />{t('dropHere')}</div>}
 
+      <div className="doctor__scroll" ref={scrollRef}>
       <div className="doctor__column">
         {turns.length === 0 ? (
           <section className="doctor-empty">
@@ -446,6 +448,7 @@ export function DoctorPage() {
           </div>
         )}
         <div ref={endRef} className="doctor__end" aria-hidden="true" />
+      </div>
       </div>
 
       <div className="composer-dock">
