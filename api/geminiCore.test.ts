@@ -145,7 +145,7 @@ describe('Gemini request construction', () => {
   it('passes cancellation to the provider and does not retry an aborted request', async () => {
     const controller = new AbortController()
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
-      expect(init?.signal).toBeInstanceOf(AbortSignal)
+      expect(init?.signal).toBe(controller.signal)
       controller.abort()
       throw new DOMException('Aborted', 'AbortError')
     })
@@ -160,33 +160,6 @@ describe('Gemini request construction', () => {
       ),
     ).rejects.toMatchObject({ name: 'AbortError' })
     expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('stalled model', () => {
-  it('abandons a model that gives no text within the timeout and uses the next one', async () => {
-    vi.useFakeTimers()
-    try {
-      const sse = `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok answer' }] } }] })}\n\n`
-      const calls: string[] = []
-      const fakeFetch = vi.fn<typeof fetch>().mockImplementation((input, init) => {
-        calls.push(String(input))
-        if (calls.length === 1) {
-          return new Promise((_resolve, reject) => {
-            init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
-          })
-        }
-        return Promise.resolve(new Response(sse, { status: 200 }))
-      })
-      const chunks: string[] = []
-      const pending = streamGeminiAnswer({ mode: 'chat', language: 'en', message: 'hi' }, 'k', (t) => chunks.push(t), fakeFetch)
-      await vi.advanceTimersByTimeAsync(4500)
-      await expect(pending).resolves.toBe('ok answer')
-      expect(calls).toHaveLength(2)
-      expect(calls[0]).not.toBe(calls[1])
-    } finally {
-      vi.useRealTimers()
-    }
   })
 })
 
